@@ -8,10 +8,13 @@
     const feedback=document.getElementById('gsk-search-status');
     const runSearchSettings=async action=>{
       const fields=search.elements;
-      if(action==='test' && !confirm('Gespeicherten Suchdienst mit „Natriumchlorid“ testen? Bei OpenAI oder Brave kann dieser Aufruf kostenpflichtig sein. Die optionale KI-Auswertung nach SearXNG wird nicht getestet.'))return;
+      if(action==='test' && !confirm('Gespeicherten Suchdienst mit „Natriumchlorid“ testen? Bei KI-Anbietern oder Brave kann dieser Aufruf kostenpflichtig sein. Die optionale KI-Auswertung nach SearXNG wird nicht getestet.'))return;
       const body={action};
       if(action==='save'){
-        for(const name of ['engine','browser','language','country','browserUrl','braveKey'])body[name]=fields.namedItem(name).value;
+        for(const name of ['engine','browser','language','country','browserUrl','braveKey','claudeKey','searchLimit','fallback','monthlyLimit','cacheDays'])body[name]=fields.namedItem(name).value;
+        body.autoSds=fields.namedItem('autoSds').checked;
+        body.deleteClaude=fields.namedItem('deleteClaude').checked;
+        if(body.deleteClaude && body.claudeKey){feedback.textContent='Claude-Schlüssel entweder speichern oder löschen.';return}
         body.deleteBrave=fields.namedItem('deleteBrave').checked;
         if(body.deleteBrave && body.braveKey){feedback.textContent='Bitte entweder speichern oder löschen.';return}
       }
@@ -25,6 +28,9 @@
         const data=await response.json();
         if(!response.ok)throw Error(data.error||'HTTP '+response.status);
         if(action==='test'){feedback.textContent='Suchdienst erreichbar · '+data.count+' Treffer';return}
+        fields.namedItem('claudeKey').value='';
+        fields.namedItem('deleteClaude').checked=false;
+        document.getElementById('gsk-claude-state').textContent=data.claude?'Gespeichert':'Kein Schlüssel gespeichert';
         fields.namedItem('braveKey').value='';
         fields.namedItem('deleteBrave').checked=false;
         document.getElementById('gsk-brave-state').textContent=data.brave?'Gespeichert':'Kein Schlüssel gespeichert';

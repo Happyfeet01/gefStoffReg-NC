@@ -98,13 +98,13 @@ console.log('Kurzbezeichnungen, Mehrdeutigkeit und Vorauswahl OK');
 const start=src.indexOf("const match=el('div'),select=el('select');",src.indexOf('function mountSites'));
 const end=src.indexOf('refresh();match.append(select,detail);',start);
 assert.ok(start>0 && end>start);
-const view=new Function('r','state','suggestions','el','button','Option','sitePreselection','changed','data',
+const view=new Function('r','state','suggestions','el','button','Option','sitePreselection','changed','data','draw','card',
     src.slice(start,end)+'refresh();return {select,detail}');
 const element=(tag,cls,text)=>({tag,text,children:[],replaceChildren(){this.children=[]},append(...nodes){this.children.push(...nodes)},
     add(){},setAttribute(){},dispatchEvent(){this.onchange()}});
 let changes=0;
 const widget=view(draft,{products:reagents},new Map([[draft,siteSuggestions(draft,reagents)]]),
-    element,(label,click)=>({label,click}),function Option(){},preselect,()=>changes++,{rows:[draft]});
+    element,(label,click)=>({label,click}),function Option(){},preselect,()=>changes++,{rows:[draft]},()=>{},{});
 assert.equal(widget.select.value,'1');
 assert.equal(changes,0);
 assert.equal(draft.product,0);
@@ -122,3 +122,22 @@ assert.deepEqual(documentTasks(register,docs,null,2).map(t=>t.id),[2]);
 assert.deepEqual(documentTasks(register,docs,{rows:register.rows.slice(0,3)}).map(t=>t.kind),['sds','pmb']);
 assert.deepEqual(documentTasks({rows:[{site:'',product:3},{site:'A',product:0}]},docs),[]);
 console.log('PDF-Aufträge, Standortwechsel und Entwürfe OK');
+
+async function verifyDraftSaves(){
+    const make=new Function('request',src.slice(src.indexOf('function sameSiteDraft'),src.indexOf('function mountSites'))+';return storeSiteDraft');
+    const before={revision:5,sites:['A'],rows:[{name:'B',site:'A',product:2,note:' x '}]};
+    const after={revision:6,sites:['A'],rows:[{name:'B',site:'A',product:2,note:'x'}]};
+    assert.equal(await make(async()=>after)(before),after);
+    let writes=0;
+    const lost=make(async(_,body)=>{
+        if(body.action==='save'){writes++;throw Error('offline')}
+        return after;
+    });
+    assert.equal(await lost(before),after);
+    assert.equal(writes,1);
+    await assert.rejects(make(async()=>({...after,rows:[]}))(before),/Serverstand/);
+    await assert.rejects(make(async()=>{throw Error('offline')})(before),/offline/);
+    assert.equal(before.revision,5);
+    console.log('Save confirmation, lost response and conflict handling passed');
+}
+verifyDraftSaves().catch(error=>{console.error(error);process.exitCode=1});

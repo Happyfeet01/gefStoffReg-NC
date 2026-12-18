@@ -112,3 +112,13 @@ widget.detail.children.find(x=>x.label==='Vorschlag übernehmen').click();
 assert.equal(draft.product,1);
 assert.equal(changes,1);
 console.log('Vorschau bleibt bis zur Bestätigung unverbindlich');
+
+const documentTasks=new Function(src.slice(src.indexOf('function documentTasks'),src.indexOf('function mountArchive'))+';return documentTasks')();
+const docs=[{id:1,name:'A',sds_id:11,sds_url:'https://example.org/a.pdf',pmb_url:'https://example.org/p.pdf'},
+    {id:2,name:'B',sds_url:'https://example.org/b.pdf'},{id:3,name:'C',sds_id:9}];
+assert.deepEqual(documentTasks(register,docs).map(t=>[t.id,t.kind]),[[1,'sds'],[1,'pmb'],[2,'sds']]);
+assert.deepEqual(documentTasks(register,docs,register),[]);
+assert.deepEqual(documentTasks(register,docs,null,2).map(t=>t.id),[2]);
+assert.deepEqual(documentTasks(register,docs,{rows:register.rows.slice(0,3)}).map(t=>t.kind),['sds','pmb']);
+assert.deepEqual(documentTasks({rows:[{site:'',product:3},{site:'A',product:0}]},docs),[]);
+console.log('PDF-Aufträge, Standortwechsel und Entwürfe OK');

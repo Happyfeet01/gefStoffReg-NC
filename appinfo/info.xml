@@ -2,9 +2,9 @@
 <info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
   <id>gefahrstoffkataster</id>
   <name>Gefahrstoffkataster</name>
-  <summary>Betriebsstoffe und Gefahrstoffe im Freibad erfassen</summary>
-  <description>Mobiles Inventar mit Lagerorten, Bestandsbuchungen, Produktfotos, Sicherheitsdatenblättern und Tabellenexport.</description>
-  <version>0.1.39</version>
+  <summary>Gefahrstoffe und Betriebsstoffe an mehreren Standorten verwalten</summary>
+  <description>Mobiles Inventar mit Lagerorten, Bestandsbuchungen, Produktfotos, Sicherheitsdatenblättern und Tabellenexport. XLSX-Listen mit frei zugeordneten Spalten importieren und Produktvorschläge prüfen.</description>
+  <version>1.0.0</version>
   <licence>AGPL-3.0-or-later</licence>
   <author>Lars / Projekt Freibad Landrücken</author>
   <category>tools</category>

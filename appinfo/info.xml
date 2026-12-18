@@ -4,7 +4,7 @@
   <name>Gefahrstoffkataster</name>
   <summary>Gefahrstoffe und Betriebsstoffe an mehreren Standorten verwalten</summary>
   <description>Mobiles Inventar mit Lagerorten, Bestandsbuchungen, Produktfotos, Sicherheitsdatenblättern und Tabellenexport. XLSX-Listen mit frei zugeordneten Spalten importieren und Produktvorschläge prüfen.</description>
-  <version>1.2.1</version>
+  <version>1.2.2</version>
   <licence>AGPL-3.0-or-later</licence>
   <author>Lars / Projekt Freibad Landrücken</author>
   <category>tools</category>
@@ -14,7 +14,10 @@
   <donation type="other" title="Unterstützung des Entwicklers über Ko-fi">https://ko-fi.com/dermueller</donation>
   <donation type="paypal" title="Unterstützung des Entwicklers über PayPal">https://paypal.me/LarsM1980</donation>
   <dependencies><nextcloud min-version="35" max-version="35" /></dependencies>
-  <settings><personal>OCA\Gefahrstoffkataster\Settings\Personal</personal></settings>
+  <settings>
+    <personal-section>OCA\Gefahrstoffkataster\Settings\SearchSection</personal-section>
+    <personal>OCA\Gefahrstoffkataster\Settings\Personal</personal>
+  </settings>
   <navigations>
     <navigation><name>Gefahrstoffe</name><route>gefahrstoffkataster.inventory.index</route><icon>app.svg</icon><order>60</order></navigation>
   </navigations>

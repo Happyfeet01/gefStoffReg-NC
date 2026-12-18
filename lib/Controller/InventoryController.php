@@ -88,9 +88,10 @@ class InventoryController extends Controller {
         if (!$this->permitted()) return $this->denied();
         $action = (string)$this->request->getParam('action', '');
         $provider = (string)$this->request->getParam('provider', 'openai');
-        if (!in_array($provider, ['openai', 'mistral'], true)) return $this->fail('Ungültiger Anbieter.');
+        if (!in_array($provider, ['openai', 'mistral', 'claude', 'brave'], true)) return $this->fail('Ungültiger Anbieter.');
         try {
             if ($action === 'select') {
+                if (!in_array($provider,['openai','mistral'],true)) return $this->fail('Ungültiger Auswertungsanbieter.');
                 $this->apiKeys->setProvider($provider);
                 return new DataResponse(['configured' => $this->apiKeys->hasPersonalKey($provider)]);
             }
@@ -100,11 +101,16 @@ class InventoryController extends Controller {
             }
             if ($action !== 'save') return $this->fail('Ungültige Aktion.');
             $key = trim((string)$this->request->getParam('key', ''));
-            if (!preg_match('/^[A-Za-z0-9_-]{16,512}$/D', $key) || ($provider === 'openai' && !str_starts_with($key, 'sk-'))) {
+            $pattern=match($provider) {
+                'claude'=>'/^sk-ant-[A-Za-z0-9_-]{10,505}$/D',
+                'brave'=>'/^[!-~]{8,512}$/D',
+                'openai'=>'/^sk-[A-Za-z0-9_-]{13,509}$/D',
+                'mistral'=>'/^[A-Za-z0-9_-]{16,512}$/D',
+            };
+            if (!preg_match($pattern, $key)) {
                 return $this->fail('Bitte einen gültigen API-Schlüssel für den gewählten Anbieter eingeben.');
             }
             $this->apiKeys->save($key, $provider);
-            $this->apiKeys->setProvider($provider);
             return new DataResponse(['configured' => true]);
         } catch (\Throwable $e) {
             // Do not log exceptions here: their arguments could contain the API key.
@@ -470,7 +476,7 @@ class InventoryController extends Controller {
                 $candidates=$search->variants();
             } else {
                 $key = $this->apiKeys->getKey();
-                if ($key === '') return $this->fail('Bitte unter Persönliche Einstellungen → Weitere Einstellungen → Gefahrstoffkataster den API-Schlüssel für den gewählten Anbieter hinterlegen.', 503);
+                if ($key === '') return $this->fail('Bitte unter Persönliche Einstellungen → Gefahrstoffkataster – Suche den API-Schlüssel für den gewählten Anbieter hinterlegen.', 503);
 
                 $candidate = [
                     'type' => 'object', 'additionalProperties' => false,

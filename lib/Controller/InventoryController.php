@@ -28,6 +28,8 @@ use OCP\IRequest;
 use OCP\IURLGenerator;
 use OCP\IUserSession;
 use OCP\Util;
+use OCA\Gefahrstoffkataster\Service\SiteRegister;
+use OCP\AppFramework\Http\Attribute\PublicPage;
 use OCP\Security\IRemoteHostValidator;
 use Psr\Log\LoggerInterface;
 
@@ -874,7 +876,7 @@ class InventoryController extends Controller {
         return $xml . '</sheetData><autoFilter ref="A1:U' . count($rows) . '"/></worksheet>';
     }
 
-    private function makeXlsx(): string {
+    private function makeXlsx(?array $siteRows = null): string {
         if (!class_exists(\ZipArchive::class)) throw new \RuntimeException('PHP-Erweiterung zip fehlt.');
         $temp = tempnam(sys_get_temp_dir(), 'gsk');
         if ($temp === false) throw new \RuntimeException('Temporäre Datei nicht verfügbar.');
@@ -884,9 +886,9 @@ class InventoryController extends Controller {
             $z->addFromString('[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>');
             $z->addFromString('_rels/.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
             $z->addFromString('xl/_rels/workbook.xml.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>');
-            $z->addFromString('xl/workbook.xml', '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Gesamtbestand" sheetId="1" r:id="rId1"/><sheet name="Gefahrstoffverzeichnis" sheetId="2" r:id="rId2"/></sheets></workbook>');
-            $z->addFromString('xl/worksheets/sheet1.xml', $this->sheet($this->exportRows(false)));
-            $z->addFromString('xl/worksheets/sheet2.xml', $this->sheet($this->exportRows(true)));
+            $z->addFromString('xl/workbook.xml', '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="' . ($siteRows === null ? 'Gesamtbestand' : 'Standortliste') . '" sheetId="1" r:id="rId1"/><sheet name="' . ($siteRows === null ? 'Gefahrstoffverzeichnis' : 'Hinweise') . '" sheetId="2" r:id="rId2"/></sheets></workbook>');
+            $z->addFromString('xl/worksheets/sheet1.xml', $this->sheet($siteRows ?? $this->exportRows(false)));
+            $z->addFromString('xl/worksheets/sheet2.xml', $this->sheet($siteRows === null ? $this->exportRows(true) : [['Arbeitsliste mit Entwürfen. Originalwerte sind keine bestätigten Bestände.']]));
             $z->close();
             $data = file_get_contents($temp);
             if ($data === false) throw new \RuntimeException('Export konnte nicht gelesen werden.');
@@ -911,6 +913,74 @@ class InventoryController extends Controller {
             return $this->fail('Export fehlgeschlagen: ' . $e->getMessage(), 500);
         }
     }
+
+    #[NoAdminRequired]
+    public function sites(): DataResponse {
+        if (!$this->access->canManage()) return $this->denied();
+        $store = new SiteRegister($this->db);
+        try {
+            $input = json_decode((string)$this->request->getParam('payload'),true,16,JSON_THROW_ON_ERROR);
+            $data = $store->read();
+            $action = $input['action'] ?? 'read';
+            $result = [];
+            if ($action !== 'read') {
+                $rev = $data['revision'];
+                if (($input['revision'] ?? null) !== $rev) return $this->fail('Stand geändert. Bitte neu laden.',409);
+                if ($action === 'save') {
+                    $clean = SiteRegister::validate($input,array_flip(array_column($this->rows('gsk_product'),'id')));
+                    if (array_diff($data['sites'],$clean['sites'])) return $this->fail('Bestehende Standorte beibehalten.');
+                    $data = $clean + ['links'=>$data['links']];
+                } else {
+                    $site = $input['site'] ?? '';
+                    if (!in_array($site,$data['sites'],true)) return $this->fail('Standort ungültig.');
+                    $key = hash('sha256',$site);
+                    if ($action==='share') {
+                        $token = bin2hex(random_bytes(32));
+                        $data['links'][$key] = ['site'=>$site,'hash'=>hash('sha256',$token),'until'=>time()+604800];
+                        $result['token'] = $token;
+                    } elseif ($action==='revoke') {
+                        unset($data['links'][$key]);
+                    } else return $this->fail('Unbekannte Aktion.');
+                }
+                $store->write($rev,$data);
+                $data['revision'] = $rev+1;
+                $this->logger->info('Standortregister aktualisiert', ['action'=>$action,'revision'=>$rev,'actor'=>$this->session->getUser()->getUID()]);
+            }
+            $data['links'] = array_values(array_map(static fn($v)=>['site'=>$v['site'],'until'=>$v['until']],$data['links']));
+            return new DataResponse($data + $result);
+        } catch (\InvalidArgumentException|\JsonException $e) {
+            return $this->fail($e->getMessage());
+        } catch (\Throwable $e) {
+            $this->logger->error('Standortregister nicht verfügbar',['exception'=>$e]);
+            return $this->fail('Lesen oder Speichern fehlgeschlagen. Stand erneut laden.',409);
+        }
+    }
+
+    #[PublicPage]
+    #[NoAdminRequired]
+    #[NoCSRFRequired]
+    public function siteExport(string $site = '', string $token = ''): Response {
+        $data = (new SiteRegister($this->db))->read();
+        $public = $token !== '';
+        if ($public) {
+            $link = $data['links'][hash('sha256',$site)] ?? null;
+            if (!$link || $link['site']!==$site || $link['until']<=time()
+                || !hash_equals($link['hash'],hash('sha256',$token))) return $this->denied();
+        } elseif (!$this->access->canManage()) return $this->denied();
+        if (!in_array($site,$data['sites'],true)) return $this->denied();
+        $products = [];
+        foreach ($this->rows('gsk_product') as $row) $products[$row['id']] = json_decode($row['details'],true);
+        $rows = [['Standort','Produkt','Lieferant / Gebinde','Einsatz','Originalwert','Lagerort','Bestand mit Einheit','Zuordnung','Hersteller','Artikelnummer','UFI','Gefahrstoff','GHS','H-Sätze']];
+        foreach ($data['rows'] as $r) {
+            if ($r['site'] !== $site) continue;
+            $p = $products[$r['product']] ?? null;
+            if ($public && !$p) continue;
+            $rows[] = [$site,$r['name'],$r['supplier'],$r['purpose'],$r['raw'],$r['location'],$r['quantity'],
+                $p['name'] ?? 'Entwurf',$p['manufacturer'] ?? '',$p['article'] ?? '',$p['ufi'] ?? '',
+                !$p?'Ungeprüft':(!empty($p['hazardous'])?'Ja':'Nein'),$p['ghs'] ?? '',$p['h_statements'] ?? ''];
+        }
+        $response = new DataDownloadResponse($this->makeXlsx($rows),'Standort.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        $response->addHeader('Cache-Control','private, no-store');
+        return $response;
+    }
 }
-
-

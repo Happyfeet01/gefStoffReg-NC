@@ -290,3 +290,22 @@
 #gsk-app #external-share-form .gsk-eye-icon {display:block;width:20px;height:20px;pointer-events:none}
 #gsk-app #external-share-form .gsk-eye-slash {display:none}
 #gsk-app #external-share-form [aria-pressed="true"] .gsk-eye-slash {display:block}
+
+#gsk-app .inventory-shell > .mode-switch {overflow-x:auto}
+#gsk-app .inventory-shell > .mode-switch button {flex:0 0 auto;white-space:nowrap}
+#gsk-app .site-bar {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#gsk-app #site-register > .site-bar {margin-bottom:20px}
+#gsk-app .site-tabs {position:relative;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin;padding:0 0 12px;margin-bottom:24px}
+#gsk-app .site-tabs button {white-space:nowrap;flex:0 0 auto}
+#gsk-app .site-list {padding:0 24px 20px}
+#gsk-app .site-card {border-top:1px solid var(--gsk-border);padding:16px 0;display:grid;grid-template-columns:1fr 1.3fr 1fr;gap:16px;overflow-wrap:anywhere}
+#gsk-app .site-card > div {min-width:0}
+#gsk-app .site-card p,#gsk-app .site-card span {color:var(--gsk-muted);font-size:13px}
+#gsk-app .site-card input,#gsk-app .site-card select {width:100%;margin:2px 0}
+#gsk-app .site-card a {display:block;text-decoration:underline}
+@media(max-width:740px){
+  #gsk-app .site-card {grid-template-columns:1fr;gap:8px}
+  #gsk-app .site-list {padding:0 16px 12px}
+  #gsk-app #site-register .section-head {align-items:stretch;flex-direction:column}
+  #gsk-app .site-bar > * {max-width:100%}
+}

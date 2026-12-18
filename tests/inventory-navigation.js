@@ -54,3 +54,8 @@ assert.deepEqual(matching(state, '', '', '', 'unclassified').map(p=>p.name), ['C
 assert.deepEqual(matching(state, '', '', '', '', 'Sanitär').map(p=>p.name), ['Papierhandtücher']);
 assert.deepEqual(matching(state, '', '', '', '', 'Wasserpflege').map(p=>p.name), []);
 console.log('Inventory navigation, material-kind and category filtering passed');
+
+state.siteIds=new Set();
+assert.equal(matching(state,'','','').length,0);
+state.siteIds=null;
+assert.equal(matching(state,'','','').length,2);

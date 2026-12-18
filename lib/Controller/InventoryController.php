@@ -601,14 +601,38 @@ class InventoryController extends Controller {
     public function saveProduct(): DataResponse {
         if (!$this->access->canEditBasic()) return $this->denied();
         try {
-            $data = $this->validateProduct($this->payload());
+            $input = $this->payload();
+            $data = $this->validateProduct($input);
+            $draft = $input['siteDraft'] ?? null;
+            if ($draft !== null && !$this->access->canManage()) return $this->denied();
             if (!$this->access->canEditSafety() && !self::stockEditorMayCreate($data)) return $this->denied();
+            if ($draft !== null) {
+                $store = new SiteRegister($this->db);
+                $register = $store->read();
+                $index = $draft['index'] ?? null;
+                if (!is_int($index) || !isset($register['rows'][$index])
+                    || ($draft['revision'] ?? null) !== $register['revision']
+                    || $register['rows'][$index]['product'] !== 0) {
+                    return $this->fail('Entwurf wurde geändert. Bitte Standort neu laden.', 409);
+                }
+                $this->db->beginTransaction();
+            }
             $time = gmdate('c');
             $id = $this->insertRow('gsk_product', ['details' => json_encode($data, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), 'created_at' => $time, 'updated_at' => $time]);
+            if ($draft !== null) {
+                $register['rows'][$index]['product'] = $id;
+                $store->write($register['revision'], $register);
+                $this->db->commit();
+            }
             $this->logger->info('Gefahrstoffkataster: Produkt erstellt.', ['product_id' => $id, 'actor' => $this->session->getUser()->getUID()]);
             return new DataResponse(['id' => $id], 201);
         } catch (\InvalidArgumentException|\JsonException $e) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
             return $this->fail($e->getMessage());
+        } catch (\Throwable $e) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            $this->logger->error('Produkt konnte nicht angelegt werden.', ['exception'=>$e]);
+            return $this->fail('Speichern fehlgeschlagen. Bitte Stand neu laden.', 409);
         }
     }
 

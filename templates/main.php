@@ -18,6 +18,11 @@ $de = str_starts_with($l->getLanguageCode(), 'de');
         <button id="new-product" type="button" class="primary">+ Produkt erfassen</button>
       </section>
       <div id="load-error" role="alert" hidden><p id="load-error-text"></p><button id="retry-load" type="button">Erneut laden</button></div>
+      <div id="inventory-site-bar" class="site-bar" hidden>
+        <label>Standort <select id="inventory-site"></select></label>
+        <span class="hint" id="site-summary"></span>
+        <button type="button" class="secondary" id="review-site" hidden>Zuordnungen prüfen</button>
+      </div>
       <section class="metrics" aria-label="Bestandsübersicht">
         <div><span>Produkte</span><strong id="count-products">–</strong></div>
         <div><span>Gefahrstoffe</span><strong id="count-hazards">–</strong></div>

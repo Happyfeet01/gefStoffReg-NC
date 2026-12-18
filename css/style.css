@@ -316,3 +316,11 @@
 #gsk-app .mapping-columns label {display:grid;gap:6px;min-width:0;overflow-wrap:anywhere;align-content:start}
 #gsk-app .mapping-columns :is(select,input) {width:100%;min-width:0;min-height:44px}
 #gsk-app .site-mapping [role=alert] {color:var(--color-error-text,var(--gsk-text))}
+
+#gsk-app #inventory-site-bar {margin-bottom:20px}
+#gsk-app #inventory-site-bar :is(label,select) {max-width:100%}
+#gsk-app dialog.site-assignment {padding:20px;overflow:auto;overflow-wrap:anywhere}
+#gsk-app .site-assignment :is(select,section) {display:block;width:100%;margin-block:14px}
+#gsk-app .site-assignment section {padding-block:12px;border-top:1px solid var(--gsk-border)}
+#gsk-app .site-assignment :is(a,button) {margin:8px 8px 0 0}
+#gsk-app .site-assignment a {text-decoration:underline}

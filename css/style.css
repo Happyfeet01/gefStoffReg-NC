@@ -324,3 +324,6 @@
 #gsk-app .site-assignment section {padding-block:12px;border-top:1px solid var(--gsk-border)}
 #gsk-app .site-assignment :is(a,button) {margin:8px 8px 0 0}
 #gsk-app .site-assignment a {text-decoration:underline}
+
+#gsk-app .site-match-detail {display:grid;gap:6px;margin-block:6px;overflow-wrap:anywhere}
+#gsk-app .site-match-detail .primary {justify-self:start;max-width:100%;white-space:normal;height:auto}

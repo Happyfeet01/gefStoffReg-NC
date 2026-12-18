@@ -937,7 +937,26 @@ function mappedSites(matrix,header,roles,fixed){
 }
 
 // Never transfer safety data solely because the trade names look alike.
+// Compare complete words. Keep concentrations and identifiers intact (A1 ≠ A10).
+function siteTerms(name){
+    const words=siteKey(name).normalize('NFKC').replace(/(\d),(\d)/g,'$1.$2')
+        .replace(/\b([a-z])[\s‐‑–-]+(\d+)\b/g,'$1$2')
+        .match(/\d+(?:\.\d+)?%|[\p{L}\d]+(?:\.\d+)?/gu)||[];
+    return [...new Set(words.filter(w=>!['tropfen','reagenz','reagenzien','reagent','drops','für','und','zur','zum'].includes(w)))];
+}
+function siteTermMatch(terms,productName){
+    if(!terms.length)return false;
+    const distinctive=terms.some(w=>/\p{L}/u.test(w) && /\d/.test(w));
+    if(!distinctive && (terms.length<2 || !terms.some(w=>/\p{L}/u.test(w)&&w.length>=3)))return false;
+    const available=siteTerms(productName);
+    return terms.every(w=>available.includes(w));
+}
+function sitePreselection(row,matches){
+    if(row.product || matches.length!==1 || matches[0].rank<=0)return null;
+    return matches[0];
+}
 function siteSuggestions(row,products){
+    const terms=siteTerms(row.name);
     const same=(a,b)=>a && b && siteKey(String(a))===siteKey(String(b));
     const compact=s=>String(s||'').replace(/[-\s]/g,'').toUpperCase();
     const out=[];
@@ -951,12 +970,13 @@ function siteSuggestions(row,products){
         const ufi=compact(row.ufi).length===16 && compact(row.ufi)===compact(p.ufi);
         const conflict=[[row.ean,p.ean],[row.article,p.article],[row.maker,p.manufacturer],[compact(row.ufi),compact(p.ufi)]]
             .some(([a,b])=>a && b && !same(a,b));
-        if(!name && !similar && !ean && !ufi && !(maker && code))continue;
+        const partial=!name && !similar && siteTermMatch(terms,p.name);
+        if(!name && !similar && !partial && !ean && !ufi && !(maker && code))continue;
         const pack=v=>String(v).replace(/\s/g,'').replace(',','.').toLowerCase();
         const variant=row.pack && pack(row.pack)!==pack(String(p.pack_size)+p.unit);
         const strong=!!(name && !conflict && !variant && (ean || (maker && code)));
-        const reason=conflict?'Widerspruch':variant?'Gebinde prüfen':ean?'EAN':maker && code?'Hersteller + Artikel':ufi?'UFI':'Name';
-        out.push({p,strong,reason,rank:conflict||variant?0:strong?3:ean||ufi||code?2:1});
+        const reason=conflict?'Widerspruch':variant?'Gebinde prüfen':ean?'EAN':maker && code?'Hersteller + Artikel':ufi?'UFI':partial?'Namensbestandteile':'Name';
+        out.push({p,strong,reason,rank:conflict||variant?0:strong?3:ean||ufi||code?2:partial?0.5:1});
     }
     return out.sort((a,b)=>b.rank-a.rank);
 }
@@ -1308,18 +1328,34 @@ function mountSites(){
             const reasons=new Map(matches.map(m=>[m.p.id,m.reason]));
             const products=[...matches.map(m=>m.p),...state.products.filter(p=>!reasons.has(p.id))];
             for(const p of products)select.add(new Option((reasons.has(p.id)?reasons.get(p.id)+' · ':'')+[p.name,p.manufacturer,p.article,p.pack_size+' '+p.unit,'#'+p.id].filter(Boolean).join(' · '),String(p.id)));
-            select.value=String(r.product);
-            const detail=el('div');
+            // The suggested option is a preview only. Saving other rows must not accept it.
+            const preview=sitePreselection(r,matches);
+            select.value=String(preview?.p.id??r.product);
+            const detail=el('div','site-match-detail');
             function refresh(){
                 detail.replaceChildren();
-                const p=products.find(x=>x.id===r.product);
-                if(!p){detail.textContent=matches.length?matches.length+' Vorschläge prüfen · '+matches[0].reason:'Neuer Entwurf';return}
+                const p=products.find(x=>x.id===Number(select.value));
+                if(!p){
+                    detail.textContent=matches.length===1?'1 Vorschlag · '+matches[0].reason+' · '+matches[0].p.name:
+                        matches.length?matches.length+' Vorschläge · Bitte Produkt auswählen':'Neuer Entwurf';
+                    return;
+                }
+                if(!r.product && preview){
+                    const accept=button('Vorschlag übernehmen',()=>select.dispatchEvent(new Event('change')));
+                    accept.className='primary';
+                    detail.append(el('strong','','Vorschlag · '+preview.reason),
+                        el('p','',[p.name,p.manufacturer,p.article,p.pack_size+' '+p.unit].filter(Boolean).join(' · ')),
+                        el('small','hint','Noch nicht zugeordnet. Variante und Gebinde prüfen.'),accept);
+                }
                 detail.append(el('span','',[p.ufi,p.ghs,p.h_statements].filter(Boolean).join(' · ')));
                 if(!p.sds_id && /^https?:\/\//i.test(p.sds_url||'')){const a=el('a','','SDB beim Hersteller');a.href=p.sds_url;a.target='_blank';a.rel='noopener';detail.append(a)}
                 if(p.sds_id){const a=el('a','','SDB öffnen');a.href=url('/api/files/'+p.sds_id);a.target='_blank';a.rel='noopener';detail.append(a)}
             }
             select.onchange=()=>{
-                r.product=Number(select.value);changed();refresh();
+                const previous=r.product;
+                r.product=Number(select.value);
+                if(previous!==r.product)changed();
+                refresh();
                 if(!r.product)return;
                 const keys=['name','supplier','purpose','maker','pack','ean','ufi','article'];
                 const others=data.rows.filter(x=>x!==r && !x.product && x.site && x.site!==r.site &&
@@ -1359,6 +1395,7 @@ function mountSites(){
             const fields=el('div');
             if(!r.product){
                 const status=el('small','hint','Ohne Zuordnung als Entwurf speicherbar');
+                select.addEventListener('change',()=>{status.hidden=!!r.product});
                 const keep=button('Alle Änderungen speichern',()=>save.click());
                 keep.className='secondary';
                 keep.disabled=!dirty;

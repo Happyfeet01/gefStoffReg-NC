@@ -19,7 +19,7 @@ async function load(){
       throw Error(`Laden fehlgeschlagen (HTTP ${r.status})${detail?': '+detail:''}.`);
     }
     const data=await r.json();state.search=data.search||{engine:'manual'};
-    const label=({manual:'Browser',searxng:'SearXNG',searx_ai:'SearXNG und KI',openai:'OpenAI Websuche',brave:'Brave Search'})[state.search.engine];
+    const label=({manual:'Browser',searxng:'SearXNG',searx_ai:'SearXNG und KI',claude:'Claude Websuche',mistral:'Mistral Websuche',openai:'OpenAI Websuche',brave:'Brave Search'})[state.search.engine];
     $('search-method').textContent='Suche über '+label+' · '+(state.search.engine==='manual'?'Öffnet einen neuen Tab.':'Der Suchdienst erhält Produktname und Hersteller. API-Kosten möglich.');
     state.products=data.products;state.locations=data.locations;state.permissions=data.permissions||{};
     $('manage-shares').hidden=!state.permissions.manage;
@@ -273,6 +273,7 @@ function setupSdsAnalysis(){
   };
   const action=buttonElement('SDB auswerten',()=>analyze());
   const refresh=buttonElement('SDB vom Link aktualisieren',()=>analyze(true));
+  form.analyzeNewLink=()=>analyze(true);
   const tools=el('div','lookup-tools');tools.append(action,refresh);
   area.append(tools,el('p','hint','Dateiauswahl → gespeichertes PDF → Herstellerlink. Beim Speichern wird die heruntergeladene Kopie hinterlegt; der Link bleibt erhalten.'),result);
   $('sds-file').onchange=()=>{sdsAnalysisGeneration++;form.sdsReview=null;form.sdsDraft=null;result.hidden=true;result.replaceChildren()};
@@ -382,10 +383,17 @@ async function researchProduct(mode){
   action.disabled=true;
   searchMessage(mode,'Suche nach passenden Quellen …');
   try{
-    const result=await findDocuments({query,manufacturer,mode});
+    let result;
+    try{result=await findDocuments({query,manufacturer,mode})}
+    catch(error){
+      if(!current()||!prefs.fallback||prefs.fallback===prefs.engine||
+        !confirm(error.message+'\nProdukt und Hersteller an '+prefs.fallback+' senden? API-Kosten möglich.'))throw error;
+      result=await findDocuments({query,manufacturer,mode,fallback:true});
+      result={...result,via:prefs.fallback};
+    }
     if(!current()){if(revision===state.formRevision)searchMessage(mode,'Die Suchangaben haben sich geändert. Bitte erneut suchen.');return}
     const found=result.documents?.length||result.matches?.length;
-    const box=searchMessage(mode,(result.cached?'Zwischengespeicherte Treffer · ':'')+(found?'Originalquelle, Variante, Gebinde und Dokumentdatum vor der Übernahme prüfen.':'Keine passenden Quellen gefunden.'));
+    const box=searchMessage(mode,(result.via?'Über '+result.via+' · ':'')+(result.cached?'Zwischengespeicherte Treffer · ':'')+(found?'Originalquelle, Variante, Gebinde und Dokumentdatum vor der Übernahme prüfen.':'Keine passenden Quellen gefunden.'));
     fallback(box);
     const field=f.elements[({product:'source_url',sds:'sds_url',pmb:'pmb_url'})[mode]];
     const use=(link)=>{
@@ -401,11 +409,30 @@ async function researchProduct(mode){
       if(!link)continue;
       const card=el('div','research-match');
       card.append(el('strong','',match.name),el('span','',[match.manufacturer,match.article,match.pack_size&&format(match.pack_size)+' '+match.unit].filter(Boolean).join(' · ')));
+      if(mode==='product'){
+        if(!match.manufacturer)card.append(el('small','','Hersteller unbekannt'));
+        if(match.supplier)card.append(el('small','','Lieferant: '+match.supplier));
+        if(match.address)card.append(el('small','',match.address));
+        if(match.ean)card.append(el('small','','EAN: '+match.ean));
+        for(const [key,label] of [['sds','Sicherheitsdatenblatt'],['pmb','Produktmerkblatt']]){
+          const url=match[key+'_url'];
+          if(url)externalSearchLink(card,label+' · '+(match[key+'_date']||'Stand unbekannt')+' ↗',url);
+        }
+      }
       if(match.match_note)card.append(el('small','',match.match_note));
       externalSearchLink(card,'Quelle prüfen ↗',link);
       card.append(buttonElement(mode==='sds'?'Geprüften SDB-Link übernehmen':'Diese Variante übernehmen',()=>{
         if(!use(link)||mode!=='product')return;
         f.elements.name.value=match.name;
+        if(match.ean&&!f.elements.ean.value)f.elements.ean.value=match.ean;
+        for(const [key,label] of [['sds_url','Sicherheitsdatenblatt'],['pmb_url','Produktmerkblatt']]){
+          const target=f.elements[key];
+          if(match[key] && !target.value && confirm(label+' geprüft? Link ins Formular übernehmen?\n'+match[key])){
+            target.value=match[key];
+            target.dispatchEvent(new Event('input',{bubbles:true}));
+            if(key==='sds_url' && prefs.autoSds)f.analyzeNewLink?.();
+          }
+        }
         if(match.manufacturer)f.elements.manufacturer.value=match.manufacturer;
         if(match.article)f.elements.article.value=match.article;
         if(match.pack_size){f.elements.pack_size.value=match.pack_size;f.elements.unit.value=match.unit}
@@ -417,7 +444,7 @@ async function researchProduct(mode){
       externalSearchLink(card,(item.title||item.url)+' ↗',item.url);
       card.append(el('small','',new URL(item.url).hostname));
       if(item.snippet)card.append(el('p','',item.snippet.slice(0,320)));
-      card.append(buttonElement(mode==='product'?'Herstellerlink einfügen':'Geprüften PDF-Link einfügen',()=>use(item.url)));
+      card.append(buttonElement(mode==='product'?'Quellenlink einfügen':'Geprüften PDF-Link einfügen',()=>use(item.url)));
       box.append(card);
     }
   }catch(err){

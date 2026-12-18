@@ -2,7 +2,8 @@
 <section class="section" id="gsk-api-settings">
 <h2>Gefahrstoffkataster – Suche</h2>
 <p>Die manuelle Suche öffnet den gewählten Suchdienst im Browser. Dafür ist kein API-Schlüssel erforderlich.</p>
-<form id="gsk-search-settings">
+<p>Suchoptionen und KI-Anbieter werden bei Änderungen automatisch gespeichert. Neue Schlüssel und Löschaufträge bitte mit dem jeweiligen Speicherknopf bestätigen.</p>
+<form id="gsk-search-settings" autocomplete="off">
 <?php foreach ([
     'browser'=>['Manuelle Websuche',['duckduckgo'=>'DuckDuckGo','google'=>'Google','bing'=>'Bing','startpage'=>'Startpage','custom'=>'Eigene SearXNG-Webseite']],
     'engine'=>['Recherche in der App',['manual'=>'Nur Browser · keine API','searxng'=>'SearXNG ohne KI','searx_ai'=>'SearXNG mit KI-Auswertung','brave'=>'Brave Search API','claude'=>'Claude Websuche','mistral'=>'Mistral Websuche','openai'=>'OpenAI mit direkter Websuche']],
@@ -33,14 +34,14 @@
 <span id="gsk-brave-state"><?php p($_['brave']?'Gespeichert':'Kein Schlüssel gespeichert'); ?></span></p>
 <p><label><input type="checkbox" name="deleteBrave"> Brave-Schlüssel beim Speichern löschen</label></p>
 <p>Externe Suchdienste erhalten Suchbegriff, Hersteller und Region. Für OpenAI und Mistral den jeweiligen persönlichen Schlüssel unten hinterlegen. Mistral steuert die Anzahl der Suchaufrufe selbst. SearXNG mit KI sendet zusätzlich Treffer an den unten gewählten Anbieter. Produktmerkblätter werden in diesem Modus direkt über SearXNG gesucht. API-Aufrufe können Kosten verursachen.</p>
-<button type="submit" class="primary">Suche speichern</button>
+<button type="submit" class="primary">Suche und Schlüssel speichern</button>
 <button type="button" id="gsk-test-search">Verbindung testen</button>
 <p id="gsk-search-status" role="status"></p>
 </form>
 <h3>KI für Auswertung und Etiketten</h3>
 <form id="gsk-key-form" data-openai="<?php p($_['openai'] ? '1' : '0'); ?>" data-mistral="<?php p($_['mistral'] ? '1' : '0'); ?>">
 <p><label for="gsk-provider">KI-Anbieter</label></p>
-<select id="gsk-provider">
+<select id="gsk-provider" autocomplete="off">
 <option value="openai" <?php if ($_['provider'] === 'openai') p('selected'); ?>>OpenAI</option>
 <option value="mistral" <?php if ($_['provider'] === 'mistral') p('selected'); ?>>Mistral</option>
 </select>

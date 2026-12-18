@@ -18,7 +18,10 @@ async function load(){
       let detail='';try{const body=await r.json();detail=body.error||''}catch{}
       throw Error(`Laden fehlgeschlagen (HTTP ${r.status})${detail?': '+detail:''}.`);
     }
-    const data=await r.json();state.products=data.products;state.locations=data.locations;state.permissions=data.permissions||{};
+    const data=await r.json();state.search=data.search||{engine:'manual'};
+    const label=({manual:'Browser',searxng:'SearXNG',searx_ai:'SearXNG und KI',openai:'OpenAI Websuche',brave:'Brave Search'})[state.search.engine];
+    $('search-method').textContent='Suche über '+label+' · '+(state.search.engine==='manual'?'Öffnet einen neuen Tab.':'Der Suchdienst erhält Produktname und Hersteller. API-Kosten möglich.');
+    state.products=data.products;state.locations=data.locations;state.permissions=data.permissions||{};
     $('manage-shares').hidden=!state.permissions.manage;
     $('site-launch').hidden=!state.permissions.manage;
     if(!state.permissions.manage)syncInventorySites({sites:[],rows:[]});
@@ -115,6 +118,8 @@ function show(id){
 function close(id){$(id).close();if(id==='scan-dialog')stopScanner()}
 function openProduct(p=null,fromSite=null){
   state.fromSite=fromSite;
+  state.formRevision=(state.formRevision||0)+1;
+  $('pmb-research-result').hidden=true;$('pmb-research-result').replaceChildren();
   state.current=p;
   const f=$('product-form');f.reset();$('photo-gallery').value='';$('photo-camera').value='';$('sds-file').value='';
   $('lookup-result').hidden=true;$('lookup-result').replaceChildren();
@@ -178,11 +183,11 @@ async function lookupEan(){
       if(existing)box.append(buttonElement('Vorhandenes Produkt öffnen',()=>{close('product-dialog');openProduct(existing)}));
     }else{
       const box=lookupMessage('Dieses Produkt ist noch nicht im eigenen Bestand.');
-      const link=el('a','', 'EAN im Web suchen ↗');link.href='https://suche.dasnetzundich.de/search?q='+encodeURIComponent('"'+ean+'" Produkt Hersteller');link.target='_blank';link.rel='noopener noreferrer';box.append(link);
+      const link=el('a','', 'EAN im Web suchen ↗');link.href=browserBase(state.search)+encodeURIComponent('"'+ean+'" Produkt Hersteller');link.target='_blank';link.rel='noopener noreferrer';box.append(link);
     }
   }catch(err){
     const box=lookupMessage(err.message);
-    const link=el('a','', 'EAN im Web suchen ↗');link.href='https://suche.dasnetzundich.de/search?q='+encodeURIComponent('"'+ean+'" Produkt Hersteller');link.target='_blank';link.rel='noopener noreferrer';box.append(link);
+    const link=el('a','', 'EAN im Web suchen ↗');link.href=browserBase(state.search)+encodeURIComponent('"'+ean+'" Produkt Hersteller');link.target='_blank';link.rel='noopener noreferrer';box.append(link);
   }finally{button.disabled=false}
 }
 function buttonElement(label,action){const b=button(label,action);b.className='secondary';return b}
@@ -321,64 +326,111 @@ function labelSuggestions(lines){
   return {scored,manufacturer,name:name.replace(/[®™]/g,'').trim(),pack:pack?{size:pack[1].replace(',','.'),unit:pack[2].toLowerCase()}:null};
 }
 $('lookup-button').addEventListener('click',lookupEan);
-async function researchProduct(){
-  const f=$('product-form'),query=f.elements.name.value.trim(),manufacturer=f.elements.manufacturer.value.trim();
-  if(query.length<4){lookupMessage('Bitte zuerst den Produktnamen eingeben, zum Beispiel „Hartmann Bacillol Desinfektionstücher“.');return}
-  const action=$('research-button');action.disabled=true;
-  lookupMessage('Suche online nach Herstellerseiten und konkreten Produktvarianten …');
+function browserBase(prefs={}){
+  const bases={duckduckgo:'https://duckduckgo.com/?q=',google:'https://www.google.com/search?q=',bing:'https://www.bing.com/search?q=',startpage:'https://www.startpage.com/sp/search?query='};
+  if(prefs.browser==='custom'){
+    try{
+      const u=new URL(prefs.browserUrl);
+      if(u.protocol==='https:' && u.pathname.endsWith('/search') && !u.username && !u.password && !u.search && !u.hash)return u.href+'?q=';
+    }catch{}
+  }
+  return bases[prefs.browser]||bases.duckduckgo;
+}
+function browserLookup(prefs,mode,query,manufacturer){
+  const terms=prefs.language==='en'?{product:'manufacturer product',sds:'safety data sheet PDF',pmb:'technical data sheet PDF'}:
+      {product:'Hersteller Produkt',sds:'Sicherheitsdatenblatt PDF',pmb:'Produktdatenblatt technisches Merkblatt PDF'};
+  return browserBase(prefs)+encodeURIComponent([query,manufacturer,terms[mode],prefs.country].filter(Boolean).join(' '));
+}
+const researchCache=new Map();
+async function findDocuments(body){
+  const key=JSON.stringify([state.search,body]);
+  const cached=researchCache.get(key);
+  if(cached && Date.now()-cached.at<300000)return {...cached.data,cached:true};
+  const data=await request('/api/research',body);
+  if(data.documents?.length||data.matches?.length){
+    if(researchCache.size>=24)researchCache.delete(researchCache.keys().next().value);
+    researchCache.set(key,{data,at:Date.now()});
+  }
+  return data;
+}
+function searchMessage(mode,text){
+  if(mode==='product')return lookupMessage(text);
+  if(mode==='sds')return sdsMessage(text);
+  const box=$('pmb-research-result');
+  box.replaceChildren(el('p','',text));box.hidden=false;return box;
+}
+function externalSearchLink(box,label,url){
+  const link=el('a','',label);
+  link.href=url;link.target='_blank';link.rel='noopener noreferrer';
+  box.append(link);
+}
+async function researchProduct(mode){
+  const f=$('product-form');
+  const query=f.elements.name.value.trim(),manufacturer=f.elements.manufacturer.value.trim();
+  const prefs=state.search||{engine:'manual'};
+  const manual=browserLookup(prefs,mode,query,manufacturer);
+  if(query.length<2){searchMessage(mode,'Bitte zuerst den Produktnamen eingeben.');return}
+  const fallback=box=>externalSearchLink(box,'Im Browser suchen ↗',manual);
+  if(prefs.engine==='manual'){
+    window.open(manual,'_blank','noopener,noreferrer');
+    fallback(searchMessage(mode,'Bitte das Original prüfen und den passenden Link einfügen.'));
+    return;
+  }
+  const action=$(mode==='product'?'research-button':mode+'-research-button');
+  const revision=state.formRevision;
+  const current=()=>revision===state.formRevision && f.elements.name.value.trim()===query && f.elements.manufacturer.value.trim()===manufacturer;
+  action.disabled=true;
+  searchMessage(mode,'Suche nach passenden Quellen …');
   try{
-    const result=await request('/api/research',{query,manufacturer});
-    if(f.elements.name.value.trim()!==query){notice('Suchergebnis verworfen: Der Produktname wurde während der Suche geändert.',true);return;}
-    const box=lookupMessage(result.matches?.length?'Vorschläge aus Such-Titeln und Textauszügen. Bitte Originalquelle, Etikett, Artikelnummer und Packung vor der Übernahme vergleichen.':'Kein belegter Treffer zur eingegebenen Produktvariante. Bitte Suchbegriff präzisieren.');
+    const result=await findDocuments({query,manufacturer,mode});
+    if(!current()){if(revision===state.formRevision)searchMessage(mode,'Die Suchangaben haben sich geändert. Bitte erneut suchen.');return}
+    const found=result.documents?.length||result.matches?.length;
+    const box=searchMessage(mode,(result.cached?'Zwischengespeicherte Treffer · ':'')+(found?'Originalquelle, Variante, Gebinde und Dokumentdatum vor der Übernahme prüfen.':'Keine passenden Quellen gefunden.'));
+    fallback(box);
+    const field=f.elements[({product:'source_url',sds:'sds_url',pmb:'pmb_url'})[mode]];
+    const use=(link)=>{
+      if(!current()){notice('Produkt geändert. Bitte erneut suchen.',true);return false}
+      if(field.value && field.value!==link && !confirm('Gespeicherten Link im Formular ersetzen?'))return false;
+      field.value=link;
+      field.dispatchEvent(new Event('input',{bubbles:true}));
+      searchMessage(mode,'Link eingefügt. Bei Dokumenten bitte den direkten PDF-Link prüfen und das Produkt speichern.');
+      return true;
+    };
     for(const match of result.matches||[]){
+      const link=mode==='sds'?match.sds_url:match.source_url;
+      if(!link)continue;
       const card=el('div','research-match');
-      card.append(el('strong','',match.name));
-      card.append(el('span','',[match.manufacturer,match.article&&`Art. ${match.article}`,match.pack_size&&`${format(match.pack_size)} ${match.unit}`].filter(Boolean).join(' · ')));
+      card.append(el('strong','',match.name),el('span','',[match.manufacturer,match.article,match.pack_size&&format(match.pack_size)+' '+match.unit].filter(Boolean).join(' · ')));
       if(match.match_note)card.append(el('small','',match.match_note));
-      const link=el('a','','Quelle prüfen ↗');link.href=match.source_url;link.target='_blank';link.rel='noopener noreferrer';card.append(link);
-      card.append(buttonElement('Diese Variante übernehmen',()=>{
+      externalSearchLink(card,'Quelle prüfen ↗',link);
+      card.append(buttonElement(mode==='sds'?'Geprüften SDB-Link übernehmen':'Diese Variante übernehmen',()=>{
+        if(!use(link)||mode!=='product')return;
         f.elements.name.value=match.name;
         if(match.manufacturer)f.elements.manufacturer.value=match.manufacturer;
         if(match.article)f.elements.article.value=match.article;
         if(match.pack_size){f.elements.pack_size.value=match.pack_size;f.elements.unit.value=match.unit}
-        f.elements.source_url.value=match.source_url;
-        lookupMessage('Stammdaten übernommen. Bitte Gebindegröße und Artikelnummer mit dem Etikett abgleichen. Einstufung und H-Sätze nur aus dem passenden SDB ergänzen.');
       }));
       box.append(card);
     }
-  }catch(err){
-    const box=lookupMessage(err.message);
-    const link=el('a','','Produkt selbst im Web suchen ↗');link.href='https://suche.dasnetzundich.de/search?q='+encodeURIComponent([manufacturer,query].filter(Boolean).join(' '));link.target='_blank';link.rel='noopener noreferrer';box.append(link);
-  }finally{action.disabled=false}
-}
-$('research-button').addEventListener('click',researchProduct);
-$('sds-research-button').addEventListener('click',async()=>{
-  const f=$('product-form'),query=f.elements.name.value.trim(),manufacturer=f.elements.manufacturer.value.trim();
-  if(query.length<4){sdsMessage('Bitte zuerst den genauen Produktnamen und möglichst den Hersteller eintragen.');return}
-  const action=$('sds-research-button');action.disabled=true;sdsMessage('Suche nach einem offiziellen SDB zur konkreten Produktvariante …');
-  try{
-    const result=await request('/api/research',{query,manufacturer,mode:'sds'});
-    if(f.elements.name.value.trim()!==query){notice('Suchergebnis verworfen: Der Produktname wurde während der Suche geändert.',true);return;}
-    const box=sdsMessage(result.matches?.length?'Mögliche SDB aus Suchtreffern; PDF-Inhalte wurden nicht gelesen. Bitte Herausgeber, Variante und Ausgabedatum im Original-PDF prüfen.':'Kein belegter SDB-Link gefunden. Bitte direkt beim Hersteller oder Lieferanten anfordern.');
-    for(const match of result.matches||[]){
-      if(!match.sds_url)continue;
-      const card=el('div','research-match');card.append(el('strong','',match.name));
-      if(match.match_note)card.append(el('small','',match.match_note));
-      const link=el('a','','Gefundenes Dokument prüfen ↗');link.href=match.sds_url;link.target='_blank';link.rel='noopener noreferrer';card.append(link);
-      card.append(buttonElement('Geprüften SDB-Link übernehmen',()=>{
-        f.elements.sds_url.value=match.sds_url;
-        sdsMessage('SDB-Link übernommen. Variante und Ausgabedatum im Dokument prüfen; das PDF kannst du zusätzlich unten hochladen.');
-      }));box.append(card);
+    for(const item of result.documents||[]){
+      const card=el('div','research-match');
+      externalSearchLink(card,(item.title||item.url)+' ↗',item.url);
+      card.append(el('small','',new URL(item.url).hostname));
+      if(item.snippet)card.append(el('p','',item.snippet.slice(0,320)));
+      card.append(buttonElement(mode==='product'?'Herstellerlink einfügen':'Geprüften PDF-Link einfügen',()=>use(item.url)));
+      box.append(card);
     }
   }catch(err){
-    const box=sdsMessage(err.message);
-    const link=el('a','','SDB selbst im Web suchen ↗');link.href='https://suche.dasnetzundich.de/search?q='+encodeURIComponent([manufacturer,query,'Sicherheitsdatenblatt PDF'].filter(Boolean).join(' '));link.target='_blank';link.rel='noopener noreferrer';box.append(link);
+    if(current())fallback(searchMessage(mode,err.message));
   }finally{action.disabled=false}
-});
+}
+$('research-button').addEventListener('click',()=>researchProduct('product'));
+$('sds-research-button').addEventListener('click',()=>researchProduct('sds'));
+$('pmb-research-button').addEventListener('click',()=>researchProduct('pmb'));
 $('manufacturer-search').addEventListener('click',()=>{
   const f=$('product-form');const terms=[f.elements.article.value,f.elements.name.value,f.elements.manufacturer.value].map(x=>x.trim()).filter(Boolean);
   if(!terms.length){sourceMessage('Bitte erst Produktname, Artikelnummer oder Hersteller eingeben.');return}
-  window.open('https://suche.dasnetzundich.de/search?q='+encodeURIComponent(terms.join(' ')), '_blank', 'noopener,noreferrer');
+  window.open(browserBase(state.search)+encodeURIComponent(terms.join(' ')), '_blank', 'noopener,noreferrer');
   sourceMessage('Öffne die passende Herstellerseite im Suchergebnis und kopiere deren Link in das Feld „Link zur Herstellerseite“.');
 });
 $('source-preview').addEventListener('click',async()=>{
@@ -444,7 +496,7 @@ $('label-input').addEventListener('change',async event=>{
     }
     const search=el('a','', 'Produkt beim Hersteller suchen ↗');
     const suggestion=labelSuggestions(lines);
-    search.href='https://suche.dasnetzundich.de/search?q='+encodeURIComponent([suggestion.manufacturer,suggestion.name||lines.filter(line=>normalText(line).length>=5).slice(0,3).join(' ')].filter(Boolean).join(' ')+' Produkt');
+    search.href=browserBase(state.search)+encodeURIComponent([suggestion.manufacturer,suggestion.name||lines.filter(line=>normalText(line).length>=5).slice(0,3).join(' ')].filter(Boolean).join(' ')+' Produkt');
     search.target='_blank';search.rel='noopener noreferrer';box.append(search);
     const possibleEan=lines.join(' ').match(/\b\d{8,14}\b/);
     if(possibleEan)box.append(buttonElement('Erkannte EAN '+possibleEan[0]+' suchen',()=>{$('product-form').elements.ean.value=possibleEan[0];lookupEan()}));

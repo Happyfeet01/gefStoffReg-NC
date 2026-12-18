@@ -68,6 +68,10 @@ jobs:
           set -euo pipefail
           node tests/inventory-navigation.js
           node tests/sds-ui.js
+          node tests/site-import.js
+          node tests/document-search.js
+          php tests/document-search.php
+          php tests/research-response.php
           test -s js/app.js
           test -s css/style.css
           find lib templates appinfo -name '*.php' -type f -print0 | xargs -0 -n1 php -l >/dev/null

@@ -43,15 +43,32 @@ Ab 0.1.9 können das SDB und das Produktmerkblatt als getrennte Links direkt bei
 
 Seit 0.1.11 wird ein JPEG/PNG/WebP-Etikettfoto vor der Texterkennung im Browser auf den mittleren Etikettbereich zugeschnitten, vergrößert und kontrastreicher gemacht. Wenn die Bildverarbeitung fehlschlägt, wird das Original gesendet. Ein deutlich lesbares „Geschirrspülmittel Zitrone“ und eine einzeln stehende Füllmenge wie „1 L“ können so als Stammdaten vorgeschlagen werden. Die Erkennung ist weiterhin OCR, keine Google-Lens-Bildsuche: Sie kann Logos und Schriften falsch lesen; den Treffer und die genaue Variante immer vor dem Speichern prüfen. Die Ergebnisbox nutzt auf schmalen Displays die volle Formularbreite.
 
-## Produktsuche mit SearXNG und KI (0.1.16)
+## Produkt- und Dokumentensuche ab 1.1.0
 
-Unter Profilmenü → Einstellungen → Persönlich → Weitere Einstellungen → Gefahrstoffkataster den Anbieter **Mistral** oder **OpenAI** auswählen und den jeweiligen API-Schlüssel speichern. Vorhandene OpenAI-Schlüssel bleiben erhalten. Schlüssel sind getrennt pro Benutzer und Anbieter mit ICrypto verschlüsselt. Löschen entfernt nur den ausgewählten persönlichen Schlüssel. OpenAI verwendet optional weiterhin `GSK_OPENAI_API_KEY` oder `/etc/nextcloud/gefahrstoffkataster-openai.key`. Mistral hat keinen OpenAI-Fallback. Die Kontingente des eigenen API-Vertrags gelten; kostenlose Verfügbarkeit wird nicht garantiert.
+Nach dem Update startet jedes Konto mit manueller Browsersuche über DuckDuckGo. Unter **Persönliche Einstellungen → Weitere Einstellungen → Gefahrstoffkataster** die gewünschte Suchmaschine und optional einen Dienst für die Recherche direkt in der App wählen. Suche speichern, dann das geöffnete Kataster neu laden. Vorhandene Produktdaten und Schlüssel bleiben erhalten.
 
-Die App erwartet SearXNG fest unter `http://127.0.0.1:8384/search` auf dem Nextcloud-Host. Docker-Port nur an `127.0.0.1:8384:8080` binden. SearXNG benötigt `json` in `search.formats` und eine gezielte interne Freigabe in `limiter.toml`. Die öffentliche Oberfläche bleibt unter https://suche.dasnetzundich.de hinter Anubis. Die lokale HTTP-Freigabe gilt nur für diesen festen Endpunkt, ohne Weiterleitungen; globale Nextcloud-Sicherheitsoptionen müssen nicht geändert werden. Containerisierte Nextcloud-Installationen werden mit dieser Loopback-Adresse nicht unterstützt.
+- Browsermodus ohne API-Schlüssel: DuckDuckGo, Google, Bing, Startpage oder eigene SearXNG-Webseite. Nur beim Anklicken wird die Suche im Browser geöffnet.
+- SearXNG ohne KI liefert direkte Quellen. Optional können OpenAI oder Mistral die Treffer für Produkte und SDB auswerten. Produktmerkblätter bleiben eine reine Quellensuche.
+- Brave Search API mit persönlichem Schlüssel.
+- Direkte OpenAI-Websuche mit persönlichem OpenAI-Schlüssel und gpt-5.4-mini. Nur zitierte HTTPS-Quellen werden als Links angeboten. Die Auswahl des KI-Anbieters für Etiketten und SearXNG-Auswertung ist davon unabhängig.
 
-Jeder Klick führt eine SearXNG-Suche und höchstens einen KI-Aufruf aus (Mistral: `ministral-8b-2512`, OpenAI: `gpt-5.4-nano`, ohne Websearch-Tool). Maximal zwölf Treffer mit begrenzten Textauszügen werden zusammen mit Produktname/Herstellerhinweis an den ausgewählten Anbieter gesendet. Keine Fotos oder PDF-Inhalte. Die KI schlägt bis zu drei Varianten vor. URLs müssen aus den tatsächlichen Suchtreffern stammen. Textauszüge beweisen weder die Aktualität eines SDB noch die exakte Variante: vor Übernahme Originalquelle öffnen und prüfen. Gefahrstoff-Einstufung, UFI, GHS und H-Sätze werden nicht übernommen. PDFs lassen sich weiterhin manuell hochladen.
+### SearXNG einrichten
 
-Suchfehler lösen keinen KI-Aufruf aus. Bei fehlendem Schlüssel oder erschöpftem Kontingent erfolgt kein automatischer Anbieterwechsel. Bestehende Produkte können weiter bearbeitet werden. Es gibt noch keinen Cache für wiederholte Suchaufrufe. Der End-to-End-Test erfordert die lokale SearXNG-Instanz und den persönlichen API-Schlüssel auf dem Zielserver.
+Für die serverseitige Recherche wird die vollständige /search-Adresse einmal von der Administration in der Nextcloud-Systemkonfiguration gesetzt. Beispiel für einen lokalen Dienst auf dem Nextcloud-Host:
+
+```bash
+sudo -u www-data php /var/www/nextcloud/occ config:system:set gefahrstoffkataster_searxng_url --value="http://127.0.0.1:8384/search"
+```
+
+Der Dienst muss aus der PHP-Umgebung erreichbar sein. Bei Containern bezeichnet 127.0.0.1 den jeweiligen Container. Nur vertrauenswürdige Endpunkte konfigurieren. Außerhalb des lokalen Netzes HTTPS verwenden. Der Endpunkt muss JSON liefern und darf nicht umleiten. Für eine eigene Browser-Suchmaschine separat eine aus dem Browser erreichbare HTTPS-Adresse mit /search eintragen.
+
+Nach dem Speichern kann „Verbindung testen“ mit Natriumchlorid ausgeführt werden. Der Test kontaktiert nur den ausgewählten Suchdienst und führt bei SearXNG keine KI-Auswertung aus. HTTP 403 deutet unter anderem auf fehlende JSON-Freigabe, HTTP 429 auf ein Anfragelimit hin. Der Browserlink bleibt manuell nutzbar. Es gibt keinen automatischen Anbieterwechsel.
+
+### Datenschutz und Grenzen
+
+Suchbegriff, Hersteller, Sprache und Region werden je nach Modus an den ausgewählten Dienst übermittelt. Bei zusätzlicher KI-Auswertung werden auch Titel, URLs und Auszüge übertragen. Anbieter können Aufrufe einschließlich Verbindungstests abrechnen. Erfolgreiche Recherchen bleiben bis zu fünf Minuten im Arbeitsspeicher des geöffneten Tabs (maximal 24 Einträge). Neuladen leert den Cache. Fehler werden nicht gespeichert.
+
+Ein Treffer ist keine Bestätigung der Aktualität oder Produktidentität. Vor der Übernahme Herausgeber, Produktvariante, Land und Dokumentstand prüfen. Für die PDF-Ablage einen direkten PDF-Link auswählen. Keine automatische Änderung der Einstufung.
 
 ## Funktionen und Grenzen
 

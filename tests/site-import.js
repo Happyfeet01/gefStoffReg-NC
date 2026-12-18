@@ -71,3 +71,44 @@ async function testCreate(draft){
     if(draft)assert.deepEqual(calls[0].body.siteDraft,{revision:8,index:0});
 }
 Promise.all([testCreate(true),testCreate(false)]).then(()=>console.log('Produktanlage mit und ohne Anfangsbuchung OK'));
+
+const preselect=new Function(src.slice(src.indexOf('function sitePreselection'),src.indexOf('function siteSuggestions'))+';return sitePreselection')();
+const reagents=['A1','A2','A10','BA1','A1B'].map((token,i)=>({name:'DPD Reagenz '+token+' (Chlor- und Ozonbestimmung)',id:i+1,pack_size:16,unit:'ml'}));
+for(const name of ['A1','a1 Tropfen','Tropfen A1','A-1','A 1','DPD A1','A1 Reagenz']){
+    const row={name,product:0};
+    const matches=siteSuggestions(row,reagents);
+    assert.deepEqual(matches.map(m=>m.p.id),[1],name);
+    assert.equal(preselect(row,matches).p.id,1);
+    assert.equal(matches[0].strong,false);
+    assert.equal(row.product,0);
+}
+for(const name of ['1','A','Tropfen','Reagenz','DPD','A3','A1 10%']){
+    assert.deepEqual(siteSuggestions({name},reagents),[],name);
+}
+const draft={name:'A1',product:0};
+assert.equal(preselect(draft,siteSuggestions(draft,[...reagents,{...reagents[0],id:99}])),null);
+assert.equal(preselect(draft,siteSuggestions({...draft,pack:'5 kg'},reagents)),null);
+assert.equal(preselect({...draft,product:42},siteSuggestions(draft,reagents)),null);
+const pool=[{id:10,name:'Witty Pool Flocal 5'},{id:11,name:'Witty Pool Flocal 6'}];
+assert.equal(preselect(draft,siteSuggestions({name:'Flocal 5'},pool)).p.id,10);
+assert.equal(preselect(draft,siteSuggestions({name:'Witty Pool Flocal 5'},pool)).p.id,10);
+console.log('Kurzbezeichnungen, Mehrdeutigkeit und Vorauswahl OK');
+
+// Run the actual select/confirm handlers with a minimal DOM stand-in.
+const start=src.indexOf("const match=el('div'),select=el('select');",src.indexOf('function mountSites'));
+const end=src.indexOf('refresh();match.append(select,detail);',start);
+assert.ok(start>0 && end>start);
+const view=new Function('r','state','suggestions','el','button','Option','sitePreselection','changed','data',
+    src.slice(start,end)+'refresh();return {select,detail}');
+const element=(tag,cls,text)=>({tag,text,children:[],replaceChildren(){this.children=[]},append(...nodes){this.children.push(...nodes)},
+    add(){},setAttribute(){},dispatchEvent(){this.onchange()}});
+let changes=0;
+const widget=view(draft,{products:reagents},new Map([[draft,siteSuggestions(draft,reagents)]]),
+    element,(label,click)=>({label,click}),function Option(){},preselect,()=>changes++,{rows:[draft]});
+assert.equal(widget.select.value,'1');
+assert.equal(changes,0);
+assert.equal(draft.product,0);
+widget.detail.children.find(x=>x.label==='Vorschlag übernehmen').click();
+assert.equal(draft.product,1);
+assert.equal(changes,1);
+console.log('Vorschau bleibt bis zur Bestätigung unverbindlich');

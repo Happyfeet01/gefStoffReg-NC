@@ -30,8 +30,42 @@ class ApiKeyService {
     public function delete(string $provider = 'openai'): void {
         $this->config->deleteUserValue($this->uid(), self::APP, $provider . '_key');
     }
-    public function getKey(): string {
-        $provider = $this->getProvider();
+    public function preferences(): array {
+        $raw = $this->config->getUserValue($this->uid(),self::APP,'search_v1','{}');
+        $settings = json_decode($raw,true);
+        return (is_array($settings)?$settings:[]) + [
+            'engine'=>'manual','browser'=>'duckduckgo','language'=>'de','country'=>'DE','browserUrl'=>'',
+        ];
+    }
+
+    public function saveSearch(array $input): void {
+        $data = [];
+        foreach ([
+            'engine'=>['manual','searxng','searx_ai','brave','openai'],
+            'browser'=>['duckduckgo','google','bing','startpage','custom'],
+            'language'=>['de','en'],'country'=>['DE','AT','CH','GB','US'],
+        ] as $field=>$allowed) {
+            if (!in_array($input[$field]??null,$allowed,true)) throw new \InvalidArgumentException('Ungültige Suchoption.');
+            $data[$field]=$input[$field];
+        }
+        $address=trim((string)($input['browserUrl']??''));
+        if ($data['browser']==='custom' || $address!=='') {
+            if (!DocumentSearch::validEndpoint($address,false)) throw new \InvalidArgumentException('Für die Browsersuche eine HTTPS-Adresse mit /search ohne Parameter angeben.');
+        }
+        $data['browserUrl']=$address;
+        $key=trim((string)($input['braveKey']??''));
+        if ($key!=='' && !preg_match('/^[!-~]{8,512}$/D',$key)) throw new \InvalidArgumentException('Ungültiges Brave-Schlüsselformat.');
+        if ($key!=='') $this->save($key,'brave');
+        elseif (($input['deleteBrave']??false)===true) $this->delete('brave');
+        $this->config->setUserValue($this->uid(),self::APP,'search_v1',json_encode($data,JSON_THROW_ON_ERROR));
+    }
+
+    public function searxEndpoint(): string {
+        return trim($this->config->getSystemValueString('gefahrstoffkataster_searxng_url',''));
+    }
+
+    public function getKey(?string $selected=null): string {
+        $provider = $selected ?? $this->getProvider();
         $encrypted = $this->config->getUserValue($this->uid(), self::APP, $provider . '_key', '');
         if ($encrypted !== '') return $this->crypto->decrypt($encrypted);
         if ($provider !== 'openai') return '';

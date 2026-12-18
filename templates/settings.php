@@ -1,7 +1,31 @@
 <?php /** @var array $_ */ ?>
 <section class="section" id="gsk-api-settings">
-<h2>Gefahrstoffkataster – KI-Produktsuche</h2>
-<p>Die Websuche läuft über deinen lokalen SearXNG-Server. Die KI wertet Titel und Textauszüge aus; PDFs werden dabei nicht gelesen. Treffer vor der Übernahme prüfen.</p>
+<h2>Gefahrstoffkataster – Suche</h2>
+<p>Die manuelle Suche öffnet den gewählten Suchdienst im Browser. Dafür ist kein API-Schlüssel erforderlich.</p>
+<form id="gsk-search-settings">
+<?php foreach ([
+    'browser'=>['Manuelle Websuche',['duckduckgo'=>'DuckDuckGo','google'=>'Google','bing'=>'Bing','startpage'=>'Startpage','custom'=>'Eigene SearXNG-Webseite']],
+    'engine'=>['Recherche in der App',['manual'=>'Nur Browser · keine API','searxng'=>'SearXNG ohne KI','searx_ai'=>'SearXNG mit KI-Auswertung','brave'=>'Brave Search API','openai'=>'OpenAI mit direkter Websuche']],
+    'language'=>['Dokumentensprache',['de'=>'Deutsch','en'=>'Englisch']],
+    'country'=>['Bevorzugtes Land',['DE'=>'Deutschland','AT'=>'Österreich','CH'=>'Schweiz','GB'=>'Großbritannien','US'=>'USA']],
+] as $field=>[$label,$choices]): ?>
+<p><label><?php p($label); ?> <select name="<?php p($field); ?>">
+<?php foreach ($choices as $value=>$text): ?>
+<option value="<?php p($value); ?>" <?php if ($_['search'][$field]===$value) p('selected'); ?>><?php p($text); ?></option>
+<?php endforeach; ?>
+</select></label></p>
+<?php endforeach; ?>
+<p><label>Eigene SearXNG-Webseite (nur Browser) <input name="browserUrl" type="url" maxlength="600" placeholder="https://example.org/search" value="<?php p($_['search']['browserUrl']); ?>"></label></p>
+<p>SearXNG für die App ist <?php p($_['searx']?'serverseitig konfiguriert.':'noch nicht eingerichtet. Die Administration setzt gefahrstoffkataster_searxng_url.'); ?></p>
+<p><label>Brave Search API-Schlüssel <input name="braveKey" type="password" maxlength="512" autocomplete="new-password"></label>
+<span id="gsk-brave-state"><?php p($_['brave']?'Gespeichert':'Kein Schlüssel gespeichert'); ?></span></p>
+<p><label><input type="checkbox" name="deleteBrave"> Brave-Schlüssel beim Speichern löschen</label></p>
+<p>Externe Suchdienste erhalten Suchbegriff, Hersteller und Region. Die direkte OpenAI-Websuche benötigt einen persönlichen OpenAI-Schlüssel. SearXNG mit KI sendet zusätzlich Treffer an den unten gewählten Anbieter. Produktmerkblätter werden in diesem Modus direkt über SearXNG gesucht. API-Aufrufe können Kosten verursachen.</p>
+<button type="submit" class="primary">Suche speichern</button>
+<button type="button" id="gsk-test-search">Verbindung testen</button>
+<p id="gsk-search-status" role="status"></p>
+</form>
+<h3>KI für Auswertung und Etiketten</h3>
 <form id="gsk-key-form" data-openai="<?php p($_['openai'] ? '1' : '0'); ?>" data-mistral="<?php p($_['mistral'] ? '1' : '0'); ?>">
 <p><label for="gsk-provider">KI-Anbieter</label></p>
 <select id="gsk-provider">

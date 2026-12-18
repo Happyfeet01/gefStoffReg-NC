@@ -3,6 +3,37 @@
     const form = document.getElementById('gsk-key-form');
     if (!form || form.dataset.ready) return;
     form.dataset.ready = 'true';
+    const search=document.getElementById('gsk-search-settings');
+    const test=document.getElementById('gsk-test-search');
+    const feedback=document.getElementById('gsk-search-status');
+    const runSearchSettings=async action=>{
+      const fields=search.elements;
+      if(action==='test' && !confirm('Gespeicherten Suchdienst mit „Natriumchlorid“ testen? Bei OpenAI oder Brave kann dieser Aufruf kostenpflichtig sein. Die optionale KI-Auswertung nach SearXNG wird nicht getestet.'))return;
+      const body={action};
+      if(action==='save'){
+        for(const name of ['engine','browser','language','country','browserUrl','braveKey'])body[name]=fields.namedItem(name).value;
+        body.deleteBrave=fields.namedItem('deleteBrave').checked;
+        if(body.deleteBrave && body.braveKey){feedback.textContent='Bitte entweder speichern oder löschen.';return}
+      }
+      const payload=new FormData();
+      payload.set('payload',JSON.stringify(body));
+      const submit=search.querySelector('[type=submit]');
+      test.disabled=submit.disabled=true;
+      feedback.textContent=action==='save'?'Speichere …':'Verbindung wird geprüft …';
+      try{
+        const response=await fetch(OC.generateUrl('/apps/gefahrstoffkataster/api/settings/search'),{method:'POST',headers:{requesttoken:OC.requestToken},body:payload});
+        const data=await response.json();
+        if(!response.ok)throw Error(data.error||'HTTP '+response.status);
+        if(action==='test'){feedback.textContent='Suchdienst erreichbar · '+data.count+' Treffer';return}
+        fields.namedItem('braveKey').value='';
+        fields.namedItem('deleteBrave').checked=false;
+        document.getElementById('gsk-brave-state').textContent=data.brave?'Gespeichert':'Kein Schlüssel gespeichert';
+        feedback.textContent='Gespeichert. Bereits geöffnete App neu laden.';
+      }catch(e){feedback.textContent=e.message}
+      finally{test.disabled=submit.disabled=false}
+    };
+    search.addEventListener('submit',event=>{event.preventDefault();runSearchSettings('save')});
+    test.onclick=()=>runSearchSettings('test');
     const input = document.getElementById('gsk-api-key');
     const provider = document.getElementById('gsk-provider');
     const remove = document.getElementById('gsk-key-delete');

@@ -79,12 +79,15 @@ $de = str_starts_with($l->getLanguageCode(), 'de');
 
           <section id="product-sources" class="form-section">
             <div class="section-heading"><span class="step">02</span><div><h2>Recherche &amp; Quellen</h2><p>Hersteller finden und Stammdaten mit dem Original abgleichen.</p></div></div>
+            <p class="hint" id="search-method"></p>
             <div class="lookup-tools"><button id="research-button" type="button" class="secondary">Produkt recherchieren</button><button id="manufacturer-search" type="button" class="secondary">Hersteller im Web suchen ↗</button></div>
             <div class="grid">
               <label class="full">Link zur Herstellerseite<input name="source_url" type="url" maxlength="600" placeholder="https://…"></label>
               <div class="full"><button id="source-preview" type="button" class="secondary">Herstellerseite einlesen</button><p class="hint">Stammdaten-Vorschläge von Witty und Flamingo.</p></div>
               <div id="source-result" class="lookup-result full" role="status" hidden></div>
-              <label class="full">Produktmerkblatt-Link<input name="pmb_url" type="url" maxlength="600" placeholder="https://…"></label>
+              <label class="full">Produktdatenblatt / Merkblatt<input name="pmb_url" type="url" maxlength="600" placeholder="https://…"></label>
+              <div class="full"><button type="button" class="secondary" id="pmb-research-button">Produktdatenblatt suchen</button></div>
+              <div id="pmb-research-result" class="lookup-result full" role="status" hidden></div>
             </div>
           </section>
 

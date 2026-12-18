@@ -21,6 +21,11 @@ async function load(){
     const data=await r.json();state.products=data.products;state.locations=data.locations;state.permissions=data.permissions||{};
     $('manage-shares').hidden=!state.permissions.manage;
     $('site-launch').hidden=!state.permissions.manage;
+    if(!state.permissions.manage)syncInventorySites({sites:[],rows:[]});
+    if(state.permissions.manage){
+        try{syncInventorySites(await request('/api/sites',{action:'read'}))}
+        catch(error){syncInventorySites({sites:[],rows:[]});notice('Standorte nicht verfügbar: '+error.message,true)}
+    }
     $('new-product').hidden=!state.permissions.editBasic;
     $('add-location').hidden=!state.permissions.manage;
     render();$('load-error').hidden=true;
@@ -53,17 +58,18 @@ function setView(view){
 }
 const materialKinds={chemical:'Chemikalien',consumable:'Verbrauchsmaterial',other:'Sonstiges',unclassified:'Nicht zugeordnet'};
 function render(){
-  $('count-products').textContent=state.products.length;
-  $('count-hazards').textContent=state.products.filter(x=>x.hazardous).length;
-  $('count-missing').textContent=state.products.filter(x=>x.hazardous&&!x.sds_id&&!x.sds_url).length;
-  $('count-locations').textContent=state.locations.length;
+  const scope=inventoryScope();
+  $('count-products').textContent=scope.products.length;
+  $('count-hazards').textContent=scope.products.filter(x=>x.hazardous).length;
+  $('count-missing').textContent=scope.products.filter(x=>x.hazardous&&!x.sds_id&&!x.sds_url).length;
+
   optionize($('location-filter'),$('location-filter').value,'Alle Lagerorte');
-  const categories=[...new Set(state.products.map(p=>p.category?.trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'de'));
+  const categories=[...new Set(scope.products.map(p=>p.category?.trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'de'));
   const categoryFilter=$('category-filter'),selectedCategory=categoryFilter.value;
   categoryFilter.replaceChildren(new Option('Alle Kategorien',''),...categories.map(name=>new Option(name,name)));
   categoryFilter.value=categories.includes(selectedCategory)?selectedCategory:'';
   const q=$('search').value.trim().toLocaleLowerCase('de');const loc=$('location-filter').value;const hazard=$('hazard-filter').value;const kind=$('material-filter').value;const category=$('category-filter').value;
-  const matching=state.products.filter(p=>(state.view==='lager'||p.hazardous)&&(state.view!=='lager'||!kind||(p.material_kind||'unclassified')===kind)&&(!category||p.category===category)&&(!q||[p.name,p.manufacturer,p.article,p.ean,p.ufi].join(' ').toLocaleLowerCase('de').includes(q))&&(!loc||p.stock.some(s=>String(s.location_id)===loc&&s.packs>0))&&(!hazard||hazard==='hazard'&&p.hazardous||hazard==='missing'&&p.hazardous&&!p.sds_id&&!p.sds_url));
+  const matching=state.products.filter(p=>(!state.siteIds||state.siteIds.has(p.id))&&(state.view==='lager'||p.hazardous)&&(state.view!=='lager'||!kind||(p.material_kind||'unclassified')===kind)&&(!category||p.category===category)&&(!q||[p.name,p.manufacturer,p.article,p.ean,p.ufi].join(' ').toLocaleLowerCase('de').includes(q))&&(!loc||p.stock.some(s=>String(s.location_id)===loc&&s.packs>0))&&(!hazard||hazard==='hazard'&&p.hazardous||hazard==='missing'&&p.hazardous&&!p.sds_id&&!p.sds_url));
   const list=$('product-list');list.replaceChildren();$('empty').hidden=matching.length>0;
   if(!matching.length)$('empty').textContent=state.products.length?'Keine Produkte für diese Filter gefunden.':'Hier ist noch kein Produkt erfasst. Starte mit dem ersten Gebinde.';
   for(const p of matching){
@@ -75,10 +81,21 @@ function render(){
     if(p.sds_url&&!p.sds_id)details.append(el('span','badge','SDB als Herstellerlink'));
     if(p.hazardous&&!p.checked_at)details.append(el('span','badge warn','Prüfung offen'));
     top.append(details);card.append(top);
+    if(state.siteIds){
+        for(const row of scope.rows.filter(r=>r.product===p.id)){
+            card.append(el('div','card-locations',[row.site,row.location,row.quantity||'Bestand offen'].filter(Boolean).join(' · ')));
+        }
+    }else{
     const total=p.stock.reduce((a,s)=>a+s.packs,0);const quantity=el('div','card-stock');quantity.append(el('strong','',`${format(total*p.pack_size)} ${p.unit}`),el('small','',`${format(total)} × ${format(p.pack_size)} ${p.unit}`));card.append(quantity);
     const places=el('div','card-locations');for(const s of p.stock.filter(s=>s.packs>0)){const place=state.locations.find(l=>l.id===s.location_id);places.append(el('span','place',`${place?.name||'?'}: ${format(s.packs)} Gebinde`))}if(!places.childElementCount)places.append(el('span','', 'Noch kein Bestand'));card.append(places);
+    }
     const actions=el('div','actions');
-    if(state.permissions.stock)actions.append(button('Bestand ändern',()=>openStock(p)));
+    if(state.permissions.manage && state.register?.sites.length){
+        const assigned=[...new Set(state.register.rows.filter(r=>r.product===p.id && r.site).map(r=>r.site))];
+        if(assigned.length)details.append(el('small','muted',assigned.join(' · ')));
+        actions.append(button('Standort zuordnen',()=>assignInventoryProduct(p)));
+    }
+    if(state.permissions.stock&&!state.siteIds)actions.append(button('Bestand ändern',()=>openStock(p)));
     const mayEdit=state.permissions.editSafety||(state.permissions.editBasic&&!p.hazardous&&['consumable','other'].includes(p.material_kind));
     actions.append(button(mayEdit?'Bearbeiten':'Ansehen',()=>openProduct(p)));
     if(p.sds_review)details.append(el('span','badge'+(p.sds_review.status==='unclear'?' warn':''),sdsReviewLabel(p.sds_review.status)));
@@ -95,7 +112,8 @@ function show(id){
   $(id).showModal();
 }
 function close(id){$(id).close();if(id==='scan-dialog')stopScanner()}
-function openProduct(p=null){
+function openProduct(p=null,fromSite=null){
+  state.fromSite=fromSite;
   state.current=p;
   const f=$('product-form');f.reset();$('photo-gallery').value='';$('photo-camera').value='';$('sds-file').value='';
   $('lookup-result').hidden=true;$('lookup-result').replaceChildren();
@@ -122,6 +140,22 @@ function openProduct(p=null){
   }
   // Stock editors may attach photos to explicitly categorized non-hazardous materials.
   if(canEdit&&!canSafety){$('photo-gallery').disabled=false;$('photo-camera').disabled=false}
+  if(fromSite){
+    const row=fromSite.row;
+    $('dialog-title').textContent='Produkt für '+(row.site||'Entwurf')+' anlegen';
+    $('initial-stock').hidden=true;
+    $('initial-packs').required=$('initial-location').required=false;
+    for(const [name,value] of Object.entries({name:row.name,manufacturer:row.maker,article:row.article,ean:row.ean,ufi:row.ufi,use_area:row.purpose})){
+        f.elements[name].value=value||'';
+    }
+    const pack=/^(\d+(?:[,.]\d+)?)\s*(kg|g|l|ml|Stück)$/i.exec(row.pack||'');
+    f.elements.unit.value='';
+    if(pack){
+        f.elements.pack_size.value=pack[1].replace(',','.');
+        f.elements.unit.value=pack[2].toLowerCase()==='stück'?'Stück':pack[2].toLowerCase();
+    }
+    links.append(el('p','hint',[row.supplier,row.pack,'Einheit und Gefahrstoffstatus prüfen. Keine Anfangsbuchung.'].filter(Boolean).join(' · ')));
+  }
   $('save-product').hidden=!canEdit;
   show('product-dialog');
 }
@@ -441,9 +475,12 @@ $('product-form').addEventListener('submit',async event=>{
     const draft=!newSds&&f.sdsDraft?.sourceUrl===f.elements.sds_url.value.trim()?f.sdsDraft:null;
     body.sds_review=newSds||draft?null:review;
     const isNew=!state.current;
+    const origin=isNew?state.fromSite:null;
+    if(origin)body.siteDraft={revision:origin.revision,index:origin.index};
     const result=await request(isNew?'/api/products':`/api/products/${state.current.id}`,body);
     close('product-dialog');
-    if(isNew){
+    if(origin)origin.lock(true);
+    if(isNew&&!origin){
       try{await request('/api/stock',{product_id:result.id,location_id:Number($('initial-location').value),action:'set',packs:Number($('initial-packs').value),note:'Anfangsbestand'})}
       catch(err){await load();notice('Produkt angelegt, aber der Anfangsbestand wurde nicht gebucht: '+err.message,true);return}
     }
@@ -460,8 +497,8 @@ $('product-form').addEventListener('submit',async event=>{
         const uploaded=await response.json();if(!response.ok)throw Error(uploaded.error||'SDB-Kopie konnte nicht gespeichert werden.');
         if(review)await request(`/api/products/${result.id}`,{...body,sds_review:review});
       }
-    }catch(err){await load();notice('Produkt gespeichert, aber mindestens ein Upload ist fehlgeschlagen: '+err.message,true);return}
-    await load();notice('Produkt und Dateien gespeichert.');
+    }catch(err){await load();origin?.finish();notice('Produkt gespeichert, aber mindestens ein Upload ist fehlgeschlagen: '+err.message,true);return}
+    await load();origin?.finish();notice('Produkt und Dateien gespeichert.');
   }catch(err){notice(err.message,true)}
   finally{save.disabled=false;save.textContent='Produkt speichern'}
 });
@@ -906,13 +943,15 @@ function siteSuggestions(row,products){
     const out=[];
     for(const p of products){
         const name=same(row.name,p.name);
+        const normalize=value=>siteKey(value).replace(/[‐‑–-]/g,' ').replace(/\s+/g,' ');
+        const similar=normalize(row.name)===normalize(p.name);
         const maker=same(row.maker,p.manufacturer);
         const code=same(row.article,p.article);
         const ean=/^(?:\d{8}|\d{12,14})$/.test(row.ean||'') && same(row.ean,p.ean);
         const ufi=compact(row.ufi).length===16 && compact(row.ufi)===compact(p.ufi);
         const conflict=[[row.ean,p.ean],[row.article,p.article],[row.maker,p.manufacturer],[compact(row.ufi),compact(p.ufi)]]
             .some(([a,b])=>a && b && !same(a,b));
-        if(!name && !ean && !ufi && !(maker && code))continue;
+        if(!name && !similar && !ean && !ufi && !(maker && code))continue;
         const pack=v=>String(v).replace(/\s/g,'').replace(',','.').toLowerCase();
         const variant=row.pack && pack(row.pack)!==pack(String(p.pack_size)+p.unit);
         const strong=!!(name && !conflict && !variant && (ean || (maker && code)));
@@ -921,7 +960,74 @@ function siteSuggestions(row,products){
     }
     return out.sort((a,b)=>b.rank-a.rank);
 }
+function siteSelection(register,site){
+    const rows=site ? register.rows.filter(r=>r.site===site) : [];
+    return {rows, ids:site?new Set(rows.filter(r=>r.product).map(r=>r.product)):null};
+}
+function syncInventorySites(data){
+    state.register=data;
+    const select=$('inventory-site'),previous=select.value;
+    select.replaceChildren(new Option('Alle Standorte',''));
+    for(const site of data.sites)select.add(new Option(site,site));
+    select.value=data.sites.includes(previous)?previous:'';
+    $('inventory-site-bar').hidden=!state.permissions.manage||!data.sites.length;
+}
+function inventoryScope(){
+    const site=$('inventory-site').value;
+    const {rows,ids}=siteSelection(state.register||{rows:[]},site);
+    state.siteIds=ids;
+    $('location-filter').parentElement.hidden=!!site;
+    if(site)$('location-filter').value='';
+    const drafts=rows.filter(r=>!r.product).length;
+    $('site-summary').textContent=site?drafts+' offene Entwürfe · Nur bestätigte Zuordnungen werden angezeigt.':'';
+    $('review-site').hidden=!site;
+    $('export-xlsx').hidden=$('export-csv').hidden=!!site || !$('site-register').hidden;
+    $('new-product').hidden=!!site||!state.permissions.editBasic;
+    $('add-location').hidden=!!site||!state.permissions.manage;
+    $('count-locations').textContent=site?new Set(rows.map(r=>r.location).filter(Boolean)).size:state.locations.length;
+    return {rows,products:ids?state.products.filter(p=>ids.has(p.id)):state.products};
+}
+function assignInventoryProduct(p){
+    const data=structuredClone(state.register);
+    const dialog=el('dialog','site-assignment');
+    const site=el('select'),line=el('select'),error=el('p','hint');
+    site.setAttribute('aria-label','Standort');
+    line.setAttribute('aria-label','Vorhandener Entwurf');
+    for(const name of data.sites)site.add(new Option(name,name));
+    site.value=$('inventory-site').value||data.sites[0];
+    const apply=button('Zuordnung speichern',async()=>{
+        if(line.value==='')return;
+        if(line.value==='new'){
+            data.rows.push({name:p.name,site:site.value,product:p.id,maker:p.manufacturer||'',ean:p.ean||'',article:p.article||'',ufi:p.ufi||'',pack:p.pack_size+' '+p.unit});
+        }else data.rows[Number(line.value)].product=p.id;
+        apply.disabled=site.disabled=line.disabled=true;
+        try{
+            const saved=await request('/api/sites',{...data,action:'save'});
+            syncInventorySites(saved);
+            dialog.close();render();notice('Standort zugeordnet.');
+        }catch(e){error.textContent=e.message+' Bitte schließen und neu laden.'}
+    });
+    site.onchange=()=>{
+        line.replaceChildren(new Option('Entwurf auswählen …',''));
+        const exists=data.rows.some(r=>r.site===site.value && r.product===p.id);
+        error.textContent=exists?'Produkt ist bereits zugeordnet.':'Bitte Gebinde und Konzentration prüfen.';
+        apply.disabled=exists;
+        const drafts=data.rows.map((r,i)=>({r,i,match:siteSuggestions(r,[p])[0]}))
+            .filter(x=>x.r.site===site.value&&!x.r.product)
+            .sort((a,b)=>(b.match?.rank||0)-(a.match?.rank||0));
+        for(const {r,i,match} of drafts)line.add(new Option([match?.reason,r.name,r.supplier,r.pack,r.location].filter(Boolean).join(' · '),String(i)));
+        line.add(new Option('Zusätzlichen Eintrag ohne Entwurf anlegen','new'));
+    };
+    site.onchange();
+    const cancel=button('Schließen',()=>dialog.close());
+    apply.className='primary';
+    dialog.append(el('h2','',p.name),el('p','hint',[p.manufacturer,p.article,p.pack_size+' '+p.unit].filter(Boolean).join(' · ')),site,line,error,apply,cancel);
+    dialog.onclose=()=>dialog.remove();
+    $('gsk-app').append(dialog);dialog.showModal();
+}
 function mountSites(){
+    $('inventory-site').onchange=render;
+    $('review-site').onclick=()=>$('site-launch').click();
     function mapping(book){
         const pane=el('section','workspace site-mapping');
         const label=(title,input)=>{
@@ -1013,7 +1119,8 @@ function mountSites(){
     $('view-gefahr').after(launch);
     let data, selected=null, dirty=false, message='', busy=false;
     const fail=e=>{message=e.message; if(!panel.hidden) draw(); else notice(message,true)};
-    const changed=()=>{dirty=true; panel.querySelector('[data-save]').disabled=false};
+    const changed=()=>{dirty=true; panel.querySelector('[data-save]').disabled=false;
+        for(const keep of panel.querySelectorAll('[data-keep-draft]'))keep.disabled=false};
     function activate(active){
         inventory.hidden=active;
         panel.hidden=!active;
@@ -1033,6 +1140,8 @@ function mountSites(){
         if(!panel.hidden){
             dirty=false;
             activate(false);
+            if(state.register?.sites.includes(selected))$('inventory-site').value=selected;
+            else $('inventory-site').value='';
         }
     }
     for(const id of ['view-lager','view-gefahr']) $(id).addEventListener('click',exit,true);
@@ -1044,6 +1153,7 @@ function mountSites(){
         busy=true;
         try{
             data=await request('/api/sites',{action:'read'});
+            selected=$('inventory-site').value||null;
             dirty=false;message='';
             activate(true);
             draw();
@@ -1052,9 +1162,9 @@ function mountSites(){
     function draw(){
         panel.replaceChildren();
         const header=el('section','hero');
-        const save=button('Änderungen speichern',async()=>{
+        const save=button('Entwürfe & Zuordnungen speichern',async()=>{
             if(data.rows.some(r=>r.conflict!==undefined)){message='Bitte alle abweichenden Werte klären.';draw();return}
-            if(!confirm('Standortliste und bestätigte Zuordnungen speichern? Es erfolgt keine Bestandsbuchung.'))return;
+            if(!confirm('Alle Entwürfe und bestätigten Zuordnungen speichern? Es erfolgt keine Bestandsbuchung.'))return;
             await submit('save');
         });
         save.dataset.save='1';save.disabled=!dirty;
@@ -1112,13 +1222,42 @@ function mountSites(){
         const metrics=el('section','metrics');
         const linked=rows.filter(r=>r.product);
         const byId=new Map(state.products.map(p=>[p.id,p]));
-        for(const [label,value] of [['Einträge',rows.length],['Zugeordnet',linked.length],['Entwürfe',rows.length-linked.length],['Mit SDB',linked.filter(r=>byId.get(r.product)?.sds_id).length]]){
+        for(const [label,value] of [['Einträge',rows.length],['Zugeordnet',linked.length],['Entwürfe',rows.length-linked.length],['Mit SDB',linked.filter(r=>byId.get(r.product)?.sds_id||byId.get(r.product)?.sds_url).length]]){
             const tile=el('div');
             tile.append(el('span','',label),el('strong','',String(value)));
             metrics.append(tile);
         }
         panel.append(metrics);
         const suggestions=new Map(rows.map(r=>[r,siteSuggestions(r,state.products)]));
+        const names=rows.filter(r=>!r.product && suggestions.get(r).length===1 && suggestions.get(r)[0].reason==='Name');
+        if(names.length){
+            const review=button(names.length+' Namensübereinstimmungen prüfen',()=>{
+                const box=el('dialog','site-assignment');
+                const closeReview=button('Fertig',()=>box.close());
+                box.append(el('h2','','Produktvarianten prüfen'),el('p','hint','Nur bestätigte Paare übernehmen. Anschließend die Zuordnungen speichern.'),closeReview);
+                for(const r of names.filter(r=>!r.product)){
+                    const {p}=suggestions.get(r)[0];
+                    const pair=el('section');
+                    pair.append(el('strong','',r.site+' · '+r.name),
+                        el('p','','Import · '+[r.supplier,r.pack,r.purpose].filter(Boolean).join(' · ')),
+                        el('p','','Bestand · '+[p.name,p.manufacturer,p.article,p.pack_size+' '+p.unit].filter(Boolean).join(' · ')));
+                    if(p.sds_id||p.sds_url){
+                        const link=el('a','','SDB prüfen ↗');
+                        link.href=p.sds_id?url('/api/files/'+p.sds_id):p.sds_url;
+                        link.target='_blank';link.rel='noopener noreferrer';pair.append(link);
+                    }
+                    const accept=button('Zuordnen',()=>{
+                        r.product=r.product?0:p.id;
+                        accept.textContent=r.product?'Rückgängig':'Zuordnen';
+                        changed();
+                    });
+                    accept.className='secondary';pair.append(accept);box.append(pair);
+                }
+                box.onclose=()=>{box.remove();draw()};
+                $('gsk-app').append(box);box.showModal();
+            });
+            review.className='secondary';panel.append(review);
+        }
         const strong=rows.filter(r=>!r.product && suggestions.get(r).length===1 && suggestions.get(r)[0].strong);
         if(strong.length){
             const bulk=button(strong.length+' eindeutige Vorschläge prüfen',()=>{
@@ -1176,6 +1315,7 @@ function mountSites(){
                 const p=products.find(x=>x.id===r.product);
                 if(!p){detail.textContent=matches.length?matches.length+' Vorschläge prüfen · '+matches[0].reason:'Neuer Entwurf';return}
                 detail.append(el('span','',[p.ufi,p.ghs,p.h_statements].filter(Boolean).join(' · ')));
+                if(!p.sds_id && /^https?:\/\//i.test(p.sds_url||'')){const a=el('a','','SDB beim Hersteller');a.href=p.sds_url;a.target='_blank';a.rel='noopener';detail.append(a)}
                 if(p.sds_id){const a=el('a','','SDB öffnen');a.href=url('/api/files/'+p.sds_id);a.target='_blank';a.rel='noopener';detail.append(a)}
             }
             select.onchange=()=>{
@@ -1190,7 +1330,41 @@ function mountSites(){
                 }
             };
             refresh();match.append(select,detail);
+            if(!r.product && state.permissions.editSafety){
+                const create=button('Als Produkt anlegen',async()=>{
+                    if(r.product)return;
+                    const index=data.rows.indexOf(r);
+                    if(dirty){
+                        if(data.rows.some(x=>x.conflict!==undefined)){fail(Error('Bitte zuerst die Konflikte klären.'));return}
+                        if(!confirm('Erst alle offenen Entwürfe und Zuordnungen speichern?'))return;
+                        await submit('save');
+                        if(dirty)return;
+                    }
+                    if(!confirm('Neues Produkt im gemeinsamen Bestand anlegen? Es kann in bestehenden Freigaben erscheinen. Vorhandene Produkte bitte über die Auswahlliste verknüpfen.'))return;
+                    openProduct(null,{row:r,index,revision:data.revision,
+                        lock(value){busy=value;panel.inert=value},
+                        finish(){
+                            this.lock(false);
+                            if(!state.register?.revision || state.register.revision<=this.revision){message='Produkt gespeichert. Bitte Seite neu laden.';draw();return}
+                            data=structuredClone(state.register);
+                            message='Produkt angelegt und dem Entwurf zugeordnet.';
+                            draw();
+                        }
+                    });
+                });
+                create.className='secondary';
+                match.append(create);
+                select.addEventListener('change',()=>{create.hidden=!!r.product});
+            }
             const fields=el('div');
+            if(!r.product){
+                const status=el('small','hint','Ohne Zuordnung als Entwurf speicherbar');
+                const keep=button('Alle Änderungen speichern',()=>save.click());
+                keep.className='secondary';
+                keep.disabled=!dirty;
+                keep.dataset.keepDraft='1';
+                fields.append(status,keep);
+            }
             for(const [key,label] of [['location','Lagerort'],['quantity','Bestand mit Einheit'],['note','Interne Notiz']]){
                 const input=el('input');input.placeholder=label;input.setAttribute('aria-label',label);
                 input.value=r[key];input.maxLength=240;input.oninput=()=>{r[key]=input.value;changed()};fields.append(input);
@@ -1209,6 +1383,7 @@ function mountSites(){
         busy=true;panel.inert=true;
         try{
             data=await request('/api/sites',action==='save'?{...data,action}:{action,revision:data.revision,site:selected});
+            syncInventorySites(structuredClone(data));
             dirty=false;message=action==='share'?'Link jetzt kopieren. Er wird nur einmal angezeigt.':'Gespeichert.';
             draw();
         }catch(e){fail(e)}finally{busy=false;panel.inert=false}

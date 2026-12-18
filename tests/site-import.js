@@ -45,3 +45,29 @@ assert.throws(()=>mappedSites(table,1,['site','name','matrix'],''));
 assert.throws(()=>mappedSites(table,1,['name'],''));
 assert.equal(siteMerge(first,mappedSites([header,...[['A','A 5 kg','Test','0','X']]],0,['name','supplier','purpose',...Array(11).fill('matrix')],'')).skipped,2);
 console.log('Variable Spalten und Produktvorschläge OK');
+
+const siteSelection=new Function(src.slice(src.indexOf('function siteSelection'),src.indexOf('function syncInventorySites'))+';return siteSelection')();
+const register={rows:[{site:'A',product:1},{site:'A',product:0},{site:'B',product:2},{site:'B',product:1}]};
+assert.deepEqual([...siteSelection(register,'A').ids],[1]);
+assert.equal(siteSelection(register,'A').rows.length,2);
+assert.equal(siteSelection(register,'').ids,null);
+assert.equal(siteSelection(register,'C').ids.size,0);
+assert.equal(siteSuggestions({name:'Test-Mittel'},[{name:'Test Mittel'}])[0].reason,'Name');
+assert.equal(register.rows[1].product,0);
+console.log('Standortfilter und Namensprüfung OK');
+
+async function testCreate(draft){
+    const handlerSource=src.slice(src.indexOf("$('product-form').addEventListener('submit'"),src.indexOf("$('stock-form').addEventListener('submit'"));
+    const calls=[];
+    let submit,finished=false;
+    const field={value:'1',files:[],addEventListener:(event,fn)=>{submit=fn}};
+    const state={current:null,fromSite:draft?{revision:8,index:0,lock(){},finish(){finished=true}}:null};
+    const request=async (path,body)=>{calls.push({path,body});return {id:12}};
+    const noop=()=>{};
+    new Function('$','state','request','close','load','notice',handlerSource)(()=>field,state,request,noop,noop,noop);
+    await submit({preventDefault:noop,currentTarget:{elements:new Proxy({},{get:()=>field})}});
+    assert.deepEqual(calls.map(c=>c.path),draft?['/api/products']:['/api/products','/api/stock']);
+    assert.equal(finished,draft);
+    if(draft)assert.deepEqual(calls[0].body.siteDraft,{revision:8,index:0});
+}
+Promise.all([testCreate(true),testCreate(false)]).then(()=>console.log('Produktanlage mit und ohne Anfangsbuchung OK'));

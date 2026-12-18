@@ -23,6 +23,7 @@ async function load(){
     $('site-launch').hidden=!state.permissions.manage;
     if(!state.permissions.manage)syncInventorySites({sites:[],rows:[]});
     if(state.permissions.manage){
+        await state.archive.init();
         try{syncInventorySites(await request('/api/sites',{action:'read'}))}
         catch(error){syncInventorySites({sites:[],rows:[]});notice('Standorte nicht verfügbar: '+error.message,true)}
     }
@@ -476,6 +477,7 @@ $('product-form').addEventListener('submit',async event=>{
     body.sds_review=newSds||draft?null:review;
     const isNew=!state.current;
     const origin=isNew?state.fromSite:null;
+    const updatedLink=!isNew && !newSds && !draft && state.current.sds_id && body.sds_url && body.sds_url!==state.current.sds_url;
     if(origin)body.siteDraft={revision:origin.revision,index:origin.index};
     const result=await request(isNew?'/api/products':`/api/products/${state.current.id}`,body);
     close('product-dialog');
@@ -499,6 +501,7 @@ $('product-form').addEventListener('submit',async event=>{
       }
     }catch(err){await load();origin?.finish();notice('Produkt gespeichert, aber mindestens ein Upload ist fehlgeschlagen: '+err.message,true);return}
     await load();origin?.finish();notice('Produkt und Dateien gespeichert.');
+    state.archive?.product(result.id,updatedLink);
   }catch(err){notice(err.message,true)}
   finally{save.disabled=false;save.textContent='Produkt speichern'}
 });
@@ -762,6 +765,7 @@ $('scan-photo-input').addEventListener('cancel',()=>{$('scan-status').textConten
 $('scan-manual').addEventListener('click',()=>{close('scan-dialog');$('product-form').elements.ean.focus()});
 $('export-xlsx').href=url('/api/export/xlsx');
 $('export-csv').href=url('/api/export/csv');
+state.archive=mountArchive();
 mountSites();
 setView('lager');
 load();
@@ -1023,6 +1027,7 @@ function assignInventoryProduct(p){
         apply.disabled=site.disabled=line.disabled=true;
         try{
             const saved=await request('/api/sites',{...data,action:'save'});
+            state.archive?.changes(saved);
             syncInventorySites(saved);
             dialog.close();render();notice('Standort zugeordnet.');
         }catch(e){error.textContent=e.message+' Bitte schließen und neu laden.'}
@@ -1044,6 +1049,95 @@ function assignInventoryProduct(p){
     dialog.append(el('h2','',p.name),el('p','hint',[p.manufacturer,p.article,p.pack_size+' '+p.unit].filter(Boolean).join(' · ')),site,line,error,apply,cancel);
     dialog.onclose=()=>dialog.remove();
     $('gsk-app').append(dialog);dialog.showModal();
+}
+function documentTasks(register,products,previous=null,onlyId=null){
+    if(!register)return [];
+    const key=r=>JSON.stringify([r.site,r.product]);
+    const old=new Set((previous?.rows||[]).map(key));
+    const ids=new Set(register.rows.filter(r=>r.site && r.product && !old.has(key(r))).map(r=>r.product));
+    const tasks=[];
+    for(const p of products){
+        if(!ids.has(p.id) || (onlyId!==null && onlyId!==p.id))continue;
+        if(p.sds_id||p.sds_url)tasks.push({id:p.id,kind:'sds',name:p.name});
+        if(p.pmb_url)tasks.push({id:p.id,kind:'pmb',name:p.name});
+    }
+    return tasks;
+}
+function mountArchive(){
+    const area=el('details','archive-settings');
+    const title=el('summary','','PDF-Ablage in Nextcloud');
+    const toggle=button('Ablage aktivieren',async()=>{
+        if(!enabled&&!confirm('Persönlichen Ordner „Gefahrstoffkataster“ anlegen? Nach dem Speichern zugeordneter Produkte werden PDFs automatisch abgelegt. Herstellerlinks werden vom Server abgerufen. Bestehende Kopien bleiben auch nach dem Deaktivieren erhalten.'))return;
+        toggle.disabled=true;
+        try{
+            const result=await request('/api/archive',{action:enabled?'disable':'enable'});
+            enabled=result.enabled;
+            status.textContent=enabled?'Ablage aktiv. Vorhandene Dokumente können jetzt nachgetragen werden.':'Ablage deaktiviert.';
+        }catch(e){status.textContent=e.message}
+        finally{update()}
+    });
+    const batch=button('Alle Standorte abgleichen',()=>{
+        const tasks=documentTasks(state.register,state.products);
+        if(!tasks.length){status.textContent='Keine zugeordneten Dokumente gefunden.';return}
+        if(confirm(tasks.length+' Dokumente aus gespeicherten Zuordnungen prüfen und fehlende PDF-Kopien ergänzen? Die Seite bis zum Abschluss geöffnet lassen.'))queue(tasks);
+    });
+    const status=el('p','hint'),errors=el('ul');
+    status.setAttribute('role','status');
+    toggle.className=batch.className='secondary';
+    area.append(title,el('p','hint','Dateien → Gefahrstoffkataster → Standort → Sicherheitsdatenblätter oder Produktdatenblätter. Gilt für deine eigenen Speichervorgänge. Keine automatische Freigabe. Alte Kopien bleiben erhalten. Bei einem bereits geteilten Ordner können andere die neuen Dateien sehen.'),toggle,batch,status,errors);
+    let enabled=false,ready=false,running=false;
+    const pending=new Map();
+    function update(){
+        title.textContent='PDF-Ablage in Nextcloud'+(ready?(enabled?' · aktiv':' · aus'):'');
+        toggle.textContent=enabled?'Ablage deaktivieren':'Ablage aktivieren';
+        toggle.disabled=!ready||running;
+        batch.hidden=!enabled;
+        batch.disabled=running;
+    }
+    async function init(){
+        if(ready)return;
+        update();
+        try{
+            enabled=(await request('/api/archive',{action:'status'})).enabled;
+            ready=true;
+        }catch(e){status.textContent='Ablagestatus nicht verfügbar. Seite neu laden.'}
+        update();
+    }
+    async function queue(tasks){
+        if(!enabled||!tasks.length)return;
+        for(const t of tasks)pending.set(t.id+'-'+t.kind,t);
+        if(running)return;
+        running=true;update();errors.replaceChildren();
+        let created=0,existing=0,failed=0;
+        try{
+            while(pending.size){
+                const [key,t]=pending.entries().next().value;
+                pending.delete(key);
+                status.textContent='PDF-Ablage · '+t.name+' · noch '+pending.size+' weitere. Seite geöffnet lassen.';
+                try{
+                    const result=await request('/api/archive',{action:'store',id:t.id,kind:t.kind});
+                    created+=result.created;existing+=result.existing;
+                }catch(e){
+                    failed++;
+                    errors.append(el('li','',t.name+' · '+(t.kind==='pmb'?'Produktdatenblatt':'SDB')+' · '+e.message));
+                }
+            }
+            status.textContent=created+' PDF-Kopien neu · '+existing+' vorhanden · '+failed+' Fehler';
+            if(failed)area.open=true;
+            notice('PDF-Ablage: '+status.textContent,!!failed);
+        }finally{running=false;update()}
+    }
+    return {area,init,
+        product(id,updatedLink){
+            const tasks=documentTasks(state.register,state.products,null,Number(id));
+            if(updatedLink){
+                const stored=tasks.find(t=>t.kind==='sds');
+                if(stored)tasks.push({...stored,kind:'link'});
+            }
+            return queue(tasks);
+        },
+        changes(next){return queue(documentTasks(next,state.products,state.register))}
+    };
 }
 function mountSites(){
     $('inventory-site').onchange=render;
@@ -1219,7 +1313,7 @@ function mountSites(){
             if(data.sites.some(s=>siteKey(s)===siteKey(name))){message='Standort bereits vorhanden.';draw();return}
             data.sites.push(name);selected=name;dirty=true;draw();
         }));
-        panel.append(tabs,header);
+        panel.append(tabs,header,state.archive.area);
         const active=tabs.querySelector('[aria-pressed=true]');
         if(active) tabs.scrollLeft=Math.max(0,active.offsetLeft-(tabs.clientWidth-active.offsetWidth)/2);
         if(selected && !dirty){
@@ -1420,6 +1514,7 @@ function mountSites(){
         busy=true;panel.inert=true;
         try{
             data=await request('/api/sites',action==='save'?{...data,action}:{action,revision:data.revision,site:selected});
+            if(action==='save')state.archive?.changes(data);
             syncInventorySites(structuredClone(data));
             dirty=false;message=action==='share'?'Link jetzt kopieren. Er wird nur einmal angezeigt.':'Gespeichert.';
             draw();

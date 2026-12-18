@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 return ['routes' => [
+    ['name' => 'archive#documents', 'url' => '/api/archive', 'verb' => 'POST'],
     ['name' => 'inventory#sites', 'url' => '/api/sites', 'verb' => 'POST'],
     ['name' => 'inventory#siteExport', 'url' => '/api/site-export', 'verb' => 'GET'],
     ['name' => 'supportNotice#status', 'url' => '/support-notice', 'verb' => 'GET'],

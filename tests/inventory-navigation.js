@@ -59,3 +59,14 @@ state.siteIds=new Set();
 assert.equal(matching(state,'','','').length,0);
 state.siteIds=null;
 assert.equal(matching(state,'','','').length,2);
+
+// Guard the compiled release input against accidentally replacing the app CSS with a fragment.
+const inventoryCss = readFileSync(__dirname + '/../css/style.css', 'utf8');
+assert.doesNotMatch(inventoryCss, /^\s*(undefined|null)\s*$/m, 'Invalid stylesheet content');
+for (const selector of ['#gsk-app', '#gsk-app .topbar', '#gsk-app .metrics', '#gsk-app .workspace',
+    '#gsk-app .mode-switch', '#gsk-app .card', '#gsk-app .site-tabs', '#gsk-app .archive-settings']) {
+    assert.ok(inventoryCss.includes(selector + ' {'), 'Missing layout selector: ' + selector);
+}
+assert.match(inventoryCss, /@media\s*\(\s*max-width:\s*720px\s*\)[^{]*\{[^@]*?\.metrics\s*\{[^}]*repeat\(2,/,
+    'Missing mobile two-column metrics layout');
+console.log('Inventory stylesheet and mobile layout guards passed');

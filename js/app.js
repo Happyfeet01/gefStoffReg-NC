@@ -731,7 +731,7 @@ load();
 
 
 
-// Read only the first worksheet and the shared string table. Never evaluate formulas.
+// Read only the selected worksheet and shared strings. Never evaluate formulas.
 async function siteWorkbook(file) {
     if (file.size > 5000000) throw Error('Datei größer als 5 MB.');
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -774,7 +774,18 @@ async function siteWorkbook(file) {
     }
     const strings=parts.has('xl/sharedStrings.xml') ?
         Array.from((await xml('xl/sharedStrings.xml')).querySelectorAll('si'),n=>n.textContent):[];
-    const sheet=await xml('xl/worksheets/sheet1.xml');
+    const book=await xml('xl/workbook.xml');
+    const rels=await xml('xl/_rels/workbook.xml.rels');
+    const targets=new Map(Array.from(rels.querySelectorAll('Relationship'),n=>[n.getAttribute('Id'),n.getAttribute('Target')]));
+    const sheets=Array.from(book.querySelectorAll('sheet'),node=>{
+        const target=targets.get(node.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id'))||'';
+        return {name:node.getAttribute('name'),path:target.startsWith('/')?target.slice(1):'xl/'+target};
+    }).filter(s=>/^xl\/worksheets\/[^/]+\.xml$/.test(s.path));
+    if(!sheets.length)throw Error('Kein lesbares Arbeitsblatt.');
+    return {sheets,read:async index=>readSiteSheet(await xml(sheets[index].path),strings)};
+}
+function readSiteSheet(sheet,strings){
+
     const matrix=[];
     for(const row of sheet.querySelectorAll('sheetData > row')){
         const cells=[];
@@ -786,9 +797,14 @@ async function siteWorkbook(file) {
             const value=c.getAttribute('t')==='s'?strings[Number(v)]:v;
             if(value?.trim()) cells[index]=value.trim();
         }
-        if(cells.length) matrix.push(cells);
+        if(cells.length){
+            if(cells.length>256 || matrix.length>=4000)throw Error('Maximal 256 Spalten und 4000 befüllte Zeilen.');
+            cells.excelRow=row.getAttribute('r');
+            matrix.push(cells);
+        }
     }
-    return siteMatrix(matrix);
+    if(!matrix.length)throw Error("Leeres Arbeitsblatt.");
+    return matrix;
 }
 
 function siteMatrix(matrix){
@@ -810,7 +826,7 @@ function siteMatrix(matrix){
 function siteKey(value){return value.trim().replace(/\s+/g,' ').toLowerCase()}
 function siteMerge(current,incoming){
     const data=structuredClone(current);
-    const key=r=>JSON.stringify([r.site,r.name,r.supplier,r.purpose].map(siteKey));
+    const key=r=>JSON.stringify([r.site,r.name,r.supplier,r.purpose,r.maker||"",r.article||"",r.ean||"",r.ufi||"",r.pack||"",r.sourceLocation||""].map(siteKey));
     const known=new Map(data.rows.map(r=>[key(r),r]));
     let skipped=0, conflicts=0;
     for(const site of incoming.sites) if(!data.sites.some(s=>siteKey(s)===siteKey(site))) data.sites.push(site);
@@ -827,7 +843,163 @@ function siteMerge(current,incoming){
     }
     return {data,skipped,conflicts};
 }
+function siteFields(){
+    return {
+        name:['Produkt','Produktname','Handelsname','Bezeichnung','Stoffname','Gefahrstoff','Name','Product','Product name','Spalte1'],
+        supplier:['Lieferant','Supplier','Lieferant / Gebinde'],maker:['Hersteller','Manufacturer'],
+        purpose:['Einsatz für','Einsatzbereich','Einsatz','Verwendung','Use'],
+        location:['Lagerort','Lagerplatz','Storage location'],pack:['Gebinde','Gebindegröße','Pack size'],
+        ean:['EAN','Barcode','GTIN'],article:['Artikelnummer','Art.-Nr.','Article number'],ufi:['UFI','UFI-Code'],
+        site:['Standort','Betrieb','Werk','Site','Location'],raw:['Menge','Anzahl','Bestand','Originalwert','Quantity']
+    };
+}
+function siteGuess(headers){
+    return headers.map(value=>Object.keys(siteFields()).find(k=>siteFields()[k].some(v=>siteKey(v)===siteKey(value||'')))||'');
+}
+function mappedSites(matrix,header,roles,fixed){
+    const unique=new Set(), sites=[], rows=[];
+    const column=key=>roles.indexOf(key);
+    for(const role of roles){
+        if(!role || role==='matrix')continue;
+        if(unique.has(role))throw Error('Spalte mehrfach zugeordnet: '+siteFields()[role][0]);
+        unique.add(role);
+    }
+    if(!unique.has('name'))throw Error('Bitte die Produktspalte auswählen.');
+    const matrixMode=roles.includes('matrix');
+    if(matrixMode && (unique.has('site')||unique.has('raw')))throw Error('Standortspalten und Standort je Zeile bitte getrennt verwenden.');
+    const addSite=(name,duplicateOK)=>{
+        const found=sites.find(s=>siteKey(s)===siteKey(name));
+        if(!name || (!duplicateOK && found))throw Error('Leerer oder doppelter Standortname.');
+        if(!found)sites.push(name);
+        return found||name;
+    };
+    roles.forEach((v,i)=>{if(v==='matrix')addSite(matrix[header][i],false)});
+    if(!matrixMode && !unique.has('site'))addSite(fixed.trim(),false);
+    for(const [index,cells] of matrix.entries()){
+        if(index<=header || !roles.some((k,i)=>k && cells[i]))continue;
+        const get=k=>cells[column(k)]||'';
+        const number=cells.excelRow||index+1;
+        if(!get('name'))throw Error('Produktname fehlt in Zeile '+number);
+        const item={product:0,note:'',quantity:'',sourceLocation:get('location')};
+        for(const k of Object.keys(siteFields()))item[k]=get(k);
+        if(matrixMode){
+            const before=rows.length;
+            roles.forEach((role,i)=>{
+                if(role==='matrix' && cells[i])rows.push({...item,site:matrix[header][i],raw:cells[i]});
+            });
+            if(before===rows.length)rows.push(item);
+        }else{
+            item.site=unique.has('site')?get('site'):fixed.trim();
+            if(item.site)addSite(item.site,true);
+            rows.push(item);
+        }
+        if(rows.length>3000)throw Error('Maximal 3000 Einträge. Datei bitte aufteilen.');
+    }
+    if(!sites.length || sites.length>64 || !rows.length)throw Error('Bitte 1 bis 64 Standorte und mindestens ein Produkt auswählen.');
+    return {sites,rows};
+}
+
+// Never transfer safety data solely because the trade names look alike.
+function siteSuggestions(row,products){
+    const same=(a,b)=>a && b && siteKey(String(a))===siteKey(String(b));
+    const compact=s=>String(s||'').replace(/[-\s]/g,'').toUpperCase();
+    const out=[];
+    for(const p of products){
+        const name=same(row.name,p.name);
+        const maker=same(row.maker,p.manufacturer);
+        const code=same(row.article,p.article);
+        const ean=/^(?:\d{8}|\d{12,14})$/.test(row.ean||'') && same(row.ean,p.ean);
+        const ufi=compact(row.ufi).length===16 && compact(row.ufi)===compact(p.ufi);
+        const conflict=[[row.ean,p.ean],[row.article,p.article],[row.maker,p.manufacturer],[compact(row.ufi),compact(p.ufi)]]
+            .some(([a,b])=>a && b && !same(a,b));
+        if(!name && !ean && !ufi && !(maker && code))continue;
+        const pack=v=>String(v).replace(/\s/g,'').replace(',','.').toLowerCase();
+        const variant=row.pack && pack(row.pack)!==pack(String(p.pack_size)+p.unit);
+        const strong=!!(name && !conflict && !variant && (ean || (maker && code)));
+        const reason=conflict?'Widerspruch':variant?'Gebinde prüfen':ean?'EAN':maker && code?'Hersteller + Artikel':ufi?'UFI':'Name';
+        out.push({p,strong,reason,rank:conflict||variant?0:strong?3:ean||ufi||code?2:1});
+    }
+    return out.sort((a,b)=>b.rank-a.rank);
+}
 function mountSites(){
+    function mapping(book){
+        const pane=el('section','workspace site-mapping');
+        const label=(title,input)=>{
+            const box=el('label','',title);
+            box.append(input);
+            return box;
+        };
+        const sheet=el('select'),line=el('select'),columns=el('div','mapping-columns');
+        const error=el('p','hint'),fixed=el('input');
+        fixed.placeholder='z. B. Hauptbetrieb';
+        fixed.value=selected||'';
+        const fixedLabel=label('Ein Standort für alle Zeilen',fixed);
+        error.setAttribute('role','alert');
+        book.sheets.forEach((s,i)=>sheet.add(new Option(s.name,String(i))));
+        const heading=el('div','section-head');
+        const cancel=button('Abbrechen',()=>draw());
+        const apply=button('Vorschau übernehmen',()=>{
+            try{
+                const source=mappedSites(matrix,Number(line.value),selectors.map(x=>x.value),fixed.value);
+                const merged=siteMerge(data,source);
+                if(merged.data.rows.length>3000 || merged.data.sites.length>64)throw Error('Register zu groß. Maximal 3000 Einträge an 64 Standorten.');
+                if(merged.data.rows.some(r=>Object.values(r).some(v=>typeof v==='string' && Array.from(v).length>240)) || merged.data.sites.some(n=>Array.from(n).length>100))
+                    throw Error('Ein Zellwert überschreitet 240 Zeichen oder ein Standort 100 Zeichen.');
+                message='Vorschau · '+source.sites.length+' Standorte · '+(merged.data.rows.length-data.rows.length)+' neue Einträge · '+merged.skipped+' unverändert · '+merged.conflicts+' Konflikte';
+                selected=null;data=merged.data;dirty=true;draw();
+            }catch(e){error.textContent=e.message}
+        });
+        apply.className='primary';cancel.className='secondary';
+        heading.append(el('h2','','Excel-Spalten zuordnen'),cancel,apply);
+        const controls=el('div','mapping-columns');
+        controls.append(label('Arbeitsblatt',sheet),label('Kopfzeile',line),fixedLabel);
+        pane.append(heading,controls,el('p','hint','Für Listen mit einer Spalte je Betrieb die jeweiligen Mengen als „Standortspalte“ markieren. Bei einem Standort je Zeile „Standort“ und ggf. „Menge“ wählen. Unbenötigte Spalten ignorieren.'),error,columns);
+        panel.replaceChildren(pane);
+        let matrix=[],selectors=[],generation=0;
+        function update(){
+            const roles=selectors.map(s=>s.value);
+            fixedLabel.hidden=roles.includes('matrix')||roles.includes('site');
+            error.textContent='';
+        }
+        function renderFields(){
+            const index=Number(line.value);
+            const headers=matrix[index];
+            const guessed=siteGuess(headers);
+            const legacy=guessed[0]==='name' && guessed[1]==='supplier' && guessed[2]==='purpose' && !guessed.slice(3).some(Boolean);
+            columns.replaceChildren();selectors=[];
+            const width=Math.max(...matrix.slice(index).map(r=>r.length));
+            for(let i=0;i<width;i++){
+                const select=el('select');
+                select.add(new Option('Ignorieren',''));
+                for(const [key,names] of Object.entries(siteFields()))select.add(new Option(names[0],key));
+                select.add(new Option('Standortspalte','matrix'));
+                select.value=legacy && i>=3 && headers[i]?'matrix':guessed[i]||'';
+                select.onchange=update;
+                selectors.push(select);
+                const box=label((i+1)+' · '+(headers[i]||'Ohne Titel'),select);
+                const example=matrix.slice(index+1,index+11).find(r=>r[i]);
+                box.append(el('small','hint',example?.[i]||'–'));
+                columns.append(box);
+            }
+            update();
+        }
+        line.onchange=renderFields;
+        sheet.onchange=async()=>{
+            const id=++generation;
+            apply.disabled=line.disabled=true;
+            columns.replaceChildren();line.replaceChildren();error.textContent='Arbeitsblatt wird gelesen …';
+            try{
+                const result=await book.read(Number(sheet.value));
+                if(id!==generation)return;
+                matrix=result;
+                matrix.forEach((r,i)=>line.add(new Option('Zeile '+r.excelRow+' · '+r.filter(Boolean).slice(0,3).join(' / ').slice(0,70),String(i))));
+                line.value=String(Math.max(0,matrix.findIndex(r=>siteGuess(r).includes('name'))));
+                renderFields();apply.disabled=line.disabled=false;
+            }catch(e){if(id===generation)error.textContent=e.message}
+        };
+        sheet.onchange();
+    }
+
     const inventory=document.querySelector('#gsk-app .inventory-shell > main');
     const panel=el('main');
     panel.id='site-register';
@@ -889,12 +1061,10 @@ function mountSites(){
         const file=el('input'); file.type='file';file.accept='.xlsx';file.hidden=true;
         file.onchange=async()=>{
             if(!file.files[0])return;
-            try{
-                const source=await siteWorkbook(file.files[0]);
-                const merged=siteMerge(data,source);
-                message='Vorschau · '+source.sites.length+' Standorte · '+(merged.data.rows.length-data.rows.length)+' neue Einträge · '+merged.skipped+' unverändert · '+merged.conflicts+' Konflikte';
-                selected=null;data=merged.data;dirty=true;draw();
-            }catch(e){fail(e)}
+            busy=true;
+            try{mapping(await siteWorkbook(file.files[0]))}
+            catch(e){fail(e)}
+            finally{busy=false}
         };
         const title=el('div');
         title.append(el('p','eyebrow','STANDORTREGISTER'),el('h1','',selected===null?'Alle Standorte':selected||'Ohne Standort'),
@@ -948,6 +1118,26 @@ function mountSites(){
             metrics.append(tile);
         }
         panel.append(metrics);
+        const suggestions=new Map(rows.map(r=>[r,siteSuggestions(r,state.products)]));
+        const strong=rows.filter(r=>!r.product && suggestions.get(r).length===1 && suggestions.get(r)[0].strong);
+        if(strong.length){
+            const bulk=button(strong.length+' eindeutige Vorschläge prüfen',()=>{
+                const items=strong.filter(r=>!r.product);
+                for(let i=0;i<items.length;i+=8){
+                    const batch=items.slice(i,i+8);
+                    const lines=batch.map(r=>{
+                        const {p,reason}=suggestions.get(r)[0];
+                        return [r.site,r.name,r.supplier,r.pack,reason,'→',p.name,p.manufacturer,p.article,p.pack_size+p.unit].filter(Boolean).join(' · ');
+                    });
+                    if(!confirm('Diese Zuordnungen bestätigen? Konzentration und Gebinde prüfen.\n\n'+lines.join('\n\n')))break;
+                    for(const r of batch)r.product=suggestions.get(r)[0].p.id;
+                    dirty=true;
+                }
+                draw();
+            });
+            bulk.className='secondary';
+            panel.append(bulk);
+        }
         const workspace=el('section','workspace'),heading=el('div','section-head');
         const captions=el('div');
         captions.append(el('h2','','Produkte & Zuordnung'),el('p','hint','Originalwerte bleiben ungebucht. Nur passende Varianten zuordnen.'));
@@ -960,7 +1150,7 @@ function mountSites(){
             const card=el('div','site-card');
             card.dataset.filter=siteKey([r.name,r.supplier,r.site,r.purpose].join(' '));
             const info=el('div');
-            info.append(el('strong','',r.name),el('p','',[r.site,r.supplier,r.purpose].filter(Boolean).join(' · ')),
+            info.append(el('strong','',r.name),el('p','',[r.site,r.supplier,r.purpose,r.maker,r.article,r.ean,r.ufi,r.pack].filter(Boolean).join(' · ')),
                 el('span','','Originalwert '+(r.raw||'–')));
             if(r.conflict!==undefined){
                 const resolve=use=>{if(use)r.raw=r.conflict;delete r.conflict;draw()};
@@ -975,19 +1165,30 @@ function mountSites(){
             const match=el('div'),select=el('select');
             select.setAttribute('aria-label','Produkt für '+r.name);
             select.add(new Option('Entwurf – nicht zugeordnet','0'));
-            const exact=p=>siteKey(p.name)===siteKey(r.name);
-            const products=[...state.products].sort((a,b)=>Number(exact(b))-Number(exact(a))||a.name.localeCompare(b.name));
-            for(const p of products)select.add(new Option((exact(p)?'Namensgleich · ':'')+[p.name,p.manufacturer,p.article,p.pack_size+' '+p.unit,'#'+p.id].filter(Boolean).join(' · '),String(p.id)));
+            const matches=suggestions.get(r);
+            const reasons=new Map(matches.map(m=>[m.p.id,m.reason]));
+            const products=[...matches.map(m=>m.p),...state.products.filter(p=>!reasons.has(p.id))];
+            for(const p of products)select.add(new Option((reasons.has(p.id)?reasons.get(p.id)+' · ':'')+[p.name,p.manufacturer,p.article,p.pack_size+' '+p.unit,'#'+p.id].filter(Boolean).join(' · '),String(p.id)));
             select.value=String(r.product);
             const detail=el('div');
             function refresh(){
                 detail.replaceChildren();
                 const p=products.find(x=>x.id===r.product);
-                if(!p){detail.textContent=products.some(exact)?'Namensgleichheit prüfen':'Neuer Entwurf';return}
+                if(!p){detail.textContent=matches.length?matches.length+' Vorschläge prüfen · '+matches[0].reason:'Neuer Entwurf';return}
                 detail.append(el('span','',[p.ufi,p.ghs,p.h_statements].filter(Boolean).join(' · ')));
                 if(p.sds_id){const a=el('a','','SDB öffnen');a.href=url('/api/files/'+p.sds_id);a.target='_blank';a.rel='noopener';detail.append(a)}
             }
-            select.onchange=()=>{r.product=Number(select.value);changed();refresh()};
+            select.onchange=()=>{
+                r.product=Number(select.value);changed();refresh();
+                if(!r.product)return;
+                const keys=['name','supplier','purpose','maker','pack','ean','ufi','article'];
+                const others=data.rows.filter(x=>x!==r && !x.product && x.site && x.site!==r.site &&
+                    keys.every(k=>siteKey(x[k]||'')===siteKey(r[k]||'')));
+                if(others.length && confirm('Gleiche Produktangaben auch für diese Standorte bestätigen?\n'+others.map(x=>x.site).join(', ')+'\nAbbrechen übernimmt nur diese Zeile.')){
+                    for(const x of others)x.product=r.product;
+                    draw();
+                }
+            };
             refresh();match.append(select,detail);
             const fields=el('div');
             for(const [key,label] of [['location','Lagerort'],['quantity','Bestand mit Einheit'],['note','Interne Notiz']]){

@@ -1,12 +1,9 @@
 #gefahrstoffkataster-support-notice:not([hidden]) {
-    position: fixed;
-    z-index: 1500;
-    inset-inline-end: 1rem;
-    bottom: max(1rem, env(safe-area-inset-bottom));
+    position: static;
     box-sizing: border-box;
-    width: min(22rem, calc(100% - 2rem));
-    max-height: calc(100dvh - 5rem);
-    overflow-y: auto;
+    margin: 1rem auto max(1rem,env(safe-area-inset-bottom));
+    width: min(48rem, calc(100% - 2rem));
+    overflow-wrap: anywhere;
     padding: .75rem;
     border: 1px solid var(--color-border);
     border-radius: var(--border-radius-large, 12px);

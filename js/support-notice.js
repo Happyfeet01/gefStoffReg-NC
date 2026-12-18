@@ -32,7 +32,9 @@
                 buttons.forEach(item => { item.disabled = false; });
             }
         });
-        document.body.appendChild(notice);
+        const shell = document.querySelector('#gsk-app .inventory-shell');
+        if (!shell || document.getElementById(notice.id)) return;
+        shell.appendChild(notice);
         notice.hidden = false;
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });

@@ -41,7 +41,7 @@ final class SiteRegister {
         $items = [];
         foreach ($rows as $item) {
             $clean = [];
-            foreach (['name','supplier','purpose','site','raw','location','quantity','note'] as $field) {
+            foreach (['name','supplier','purpose','site','raw','location','quantity','note','ean','maker','article','ufi','pack','sourceLocation'] as $field) {
                 $clean[$field] = self::label($item[$field] ?? '');
             }
             $id = $item['product'] ?? 0;

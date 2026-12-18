@@ -828,26 +828,58 @@ function siteMerge(current,incoming){
     return {data,skipped,conflicts};
 }
 function mountSites(){
-    const launch=button('Standorte & Import',()=>open().catch(fail));
+    const inventory=document.querySelector('#gsk-app .inventory-shell > main');
+    const panel=el('main');
+    panel.id='site-register';
+    panel.hidden=true;
+    inventory.after(panel);
+    const launch=button('Standorte',()=>open().catch(fail));
     launch.id='site-launch';
     launch.hidden=true;
-    $('manage-shares').before(launch);
-    const dialog=el('dialog');
-    dialog.id='site-register';
-    $('gsk-app').append(dialog);
-    let data, selected=null, dirty=false, message='';
-    const fail=e=>{message=e.message; if(dialog.open) draw(); else notice(message,true)};
-    const changed=()=>{dirty=true; dialog.querySelector('[data-save]').disabled=false};
-    const leave=()=>!dirty || confirm('Ungespeicherte Änderungen verwerfen?');
-    dialog.oncancel=e=>{if(!leave())e.preventDefault()};
+    launch.setAttribute('aria-controls',panel.id);
+    launch.setAttribute('aria-pressed','false');
+    $('view-gefahr').after(launch);
+    let data, selected=null, dirty=false, message='', busy=false;
+    const fail=e=>{message=e.message; if(!panel.hidden) draw(); else notice(message,true)};
+    const changed=()=>{dirty=true; panel.querySelector('[data-save]').disabled=false};
+    function activate(active){
+        inventory.hidden=active;
+        panel.hidden=!active;
+        launch.classList.toggle('is-active',active);
+        launch.setAttribute('aria-pressed',String(active));
+        for(const id of ['export-xlsx','export-csv','manage-shares']) $(id).hidden=active;
+        if(active) for(const id of ['view-lager','view-gefahr']){
+            $(id).classList.remove('is-active');
+            $(id).setAttribute('aria-pressed','false');
+        }
+    }
+    function exit(e){
+        if(busy || (dirty && !confirm('Ungespeicherte Änderungen verwerfen?'))){
+            e.stopImmediatePropagation();
+            return;
+        }
+        if(!panel.hidden){
+            dirty=false;
+            activate(false);
+        }
+    }
+    for(const id of ['view-lager','view-gefahr']) $(id).addEventListener('click',exit,true);
+    window.addEventListener('beforeunload',event=>{
+        if(dirty){event.preventDefault();event.returnValue=''}
+    });
     async function open(){
-        data=await request('/api/sites',{action:'read'});
-        dirty=false;message='';selected=null;
-        draw();dialog.showModal();
+        if(busy || !panel.hidden)return;
+        busy=true;
+        try{
+            data=await request('/api/sites',{action:'read'});
+            dirty=false;message='';
+            activate(true);
+            draw();
+        }finally{busy=false}
     }
     function draw(){
-        dialog.replaceChildren();
-        const header=el('div','site-bar');
+        panel.replaceChildren();
+        const header=el('section','hero');
         const save=button('Änderungen speichern',async()=>{
             if(data.rows.some(r=>r.conflict!==undefined)){message='Bitte alle abweichenden Werte klären.';draw();return}
             if(!confirm('Standortliste und bestätigte Zuordnungen speichern? Es erfolgt keine Bestandsbuchung.'))return;
@@ -864,12 +896,20 @@ function mountSites(){
                 selected=null;data=merged.data;dirty=true;draw();
             }catch(e){fail(e)}
         };
-        header.append(el('h2','','Standortregister'),file,button('Excel importieren',()=>file.click()),save,
-            button('Schließen',()=>{if(leave())dialog.close()}));
-        dialog.append(header,el('p','hint',message||'XLSX mit Produkt, Lieferant, Einsatz für und einer Spalte je Standort auswählen.'));
-        const tabs=el('div','site-tabs');
+        const title=el('div');
+        title.append(el('p','eyebrow','STANDORTREGISTER'),el('h1','',selected===null?'Alle Standorte':selected||'Ohne Standort'),
+            el('p','',message||'Produkte abgleichen, Lagerorte pflegen und Standortlisten exportieren.'));
+        const actions=el('div','site-bar');
+        const upload=button('Excel importieren',()=>file.click());
+        upload.className='secondary';
+        save.className='primary';
+        actions.append(file,upload,save);
+        header.append(title,actions);
+        const tabs=el('nav','mode-switch site-tabs');
+        tabs.setAttribute('aria-label','Standort auswählen');
         for(const site of [null,...data.sites,...(data.rows.some(r=>!r.site)?['']:[])]){
             const tab=button(site===null?'Alle Standorte':site||'Ohne Standort',()=>{selected=site;draw()});
+            tab.classList.toggle('is-active',selected===site);
             tab.setAttribute('aria-pressed',String(selected===site));
             tabs.append(tab);
         }
@@ -879,8 +919,9 @@ function mountSites(){
             if(data.sites.some(s=>siteKey(s)===siteKey(name))){message='Standort bereits vorhanden.';draw();return}
             data.sites.push(name);selected=name;dirty=true;draw();
         }));
-        dialog.append(tabs);
-        tabs.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+        panel.append(tabs,header);
+        const active=tabs.querySelector('[aria-pressed=true]');
+        if(active) tabs.scrollLeft=Math.max(0,active.offsetLeft-(tabs.clientWidth-active.offsetWidth)/2);
         if(selected && !dirty){
             const tools=el('div','site-bar');
             const link=el('a','','Excel herunterladen');
@@ -895,13 +936,29 @@ function mountSites(){
                 field.value=link.href+'&token='+data.token;field.onclick=()=>field.select();
                 tools.append(field);delete data.token;
             }
-            dialog.append(tools);
+            panel.append(tools);
         }
         const rows=data.rows.filter(r=>selected===null || r.site===selected);
-        dialog.append(el('p','hint',rows.length+' Einträge · Originalwerte inklusive 0 und X bleiben ungebucht. Nur passende Varianten zuordnen. Entwürfe bleiben intern.'));
+        const metrics=el('section','metrics');
+        const linked=rows.filter(r=>r.product);
+        const byId=new Map(state.products.map(p=>[p.id,p]));
+        for(const [label,value] of [['Einträge',rows.length],['Zugeordnet',linked.length],['Entwürfe',rows.length-linked.length],['Mit SDB',linked.filter(r=>byId.get(r.product)?.sds_id).length]]){
+            const tile=el('div');
+            tile.append(el('span','',label),el('strong','',String(value)));
+            metrics.append(tile);
+        }
+        panel.append(metrics);
+        const workspace=el('section','workspace'),heading=el('div','section-head');
+        const captions=el('div');
+        captions.append(el('h2','','Produkte & Zuordnung'),el('p','hint','Originalwerte bleiben ungebucht. Nur passende Varianten zuordnen.'));
+        const search=el('input');search.type='search';search.placeholder='Produkt oder Lieferant suchen';
+        search.setAttribute('aria-label',search.placeholder);
+        heading.append(captions,search);
+        workspace.append(heading);
         const list=el('div','site-list');
         for(const r of rows){
             const card=el('div','site-card');
+            card.dataset.filter=siteKey([r.name,r.supplier,r.site,r.purpose].join(' '));
             const info=el('div');
             info.append(el('strong','',r.name),el('p','',[r.site,r.supplier,r.purpose].filter(Boolean).join(' · ')),
                 el('span','','Originalwert '+(r.raw||'–')));
@@ -939,14 +996,20 @@ function mountSites(){
             }
             card.append(info,match,fields);list.append(card);
         }
-        dialog.append(list);
+        if(!rows.length)list.append(el('p','hint',data.sites.length?'Keine Einträge an diesem Standort.':'Excel-Liste importieren oder mit „+ Standort“ beginnen.'));
+        search.oninput=()=>{
+            const keyword=siteKey(search.value);
+            for(const card of list.querySelectorAll('.site-card'))card.hidden=!card.dataset.filter.includes(keyword);
+        };
+        workspace.append(list);
+        panel.append(workspace);
     }
     async function submit(action){
-        dialog.inert=true;
+        busy=true;panel.inert=true;
         try{
             data=await request('/api/sites',action==='save'?{...data,action}:{action,revision:data.revision,site:selected});
             dirty=false;message=action==='share'?'Link jetzt kopieren. Er wird nur einmal angezeigt.':'Gespeichert.';
             draw();
-        }catch(e){fail(e)}finally{dialog.inert=false}
+        }catch(e){fail(e)}finally{busy=false;panel.inert=false}
     }
 }

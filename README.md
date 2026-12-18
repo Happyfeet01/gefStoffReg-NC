@@ -45,7 +45,7 @@ Seit 0.1.11 wird ein JPEG/PNG/WebP-Etikettfoto vor der Texterkennung im Browser 
 
 ## Produkt- und Dokumentensuche ab 1.1.0
 
-Nach dem Update startet jedes Konto mit manueller Browsersuche über DuckDuckGo. Unter **Persönliche Einstellungen → Weitere Einstellungen → Gefahrstoffkataster** die gewünschte Suchmaschine und optional einen Dienst für die Recherche direkt in der App wählen. Suche speichern, dann das geöffnete Kataster neu laden. Vorhandene Produktdaten und Schlüssel bleiben erhalten.
+Nach dem Update startet jedes Konto mit manueller Browsersuche über DuckDuckGo. Unter **Persönliche Einstellungen → Gefahrstoffkataster – Suche** die gewünschte Suchmaschine und optional einen Dienst für die Recherche direkt in der App wählen. Die Auswahl wird automatisch gespeichert. API-Schlüssel pro Dienst separat speichern und das geöffnete Kataster neu laden. Vorhandene Produktdaten und Schlüssel bleiben erhalten.
 
 - Browsermodus ohne API-Schlüssel: DuckDuckGo, Google, Bing, Startpage oder eigene SearXNG-Webseite. Nur beim Anklicken wird die Suche im Browser geöffnet.
 - SearXNG ohne KI liefert direkte Quellen. Optional können OpenAI oder Mistral die Treffer für Produkte und SDB auswerten. Produktmerkblätter bleiben eine reine Quellensuche.

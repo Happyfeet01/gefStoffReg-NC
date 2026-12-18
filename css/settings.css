@@ -1,0 +1,12 @@
+#gsk-api-settings { max-width: 880px; padding-bottom: 48px; }
+#gsk-api-settings h3 { margin: 24px 0 12px; font-size: 1.15em; font-weight: 600; }
+#gsk-api-settings .gsk-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,310px),1fr)); gap: 16px; margin: 16px 0; }
+#gsk-api-settings .gsk-grid > * { min-width: 0; }
+#gsk-api-settings .gsk-grid :is(input,select) { display: block; width: 100%; max-width: 100%; box-sizing: border-box; margin: 4px 0 8px; }
+#gsk-api-settings .gsk-secret { border: 1px solid var(--color-border); border-radius: var(--border-radius-large); padding: 16px; }
+#gsk-api-settings h4 { font-weight: 600; margin: 0; }
+#gsk-api-settings p { margin: 6px 0 12px; overflow-wrap: anywhere; }
+#gsk-api-settings [data-saved="1"] .gsk-state { color: var(--color-success-text); }
+#gsk-api-settings details { margin: 16px 0; }
+#gsk-api-settings summary { cursor: pointer; font-weight: 600; }
+#gsk-api-settings [hidden] { display: none; }

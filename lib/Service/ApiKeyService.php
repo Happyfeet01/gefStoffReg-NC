@@ -49,10 +49,10 @@ class ApiKeyService {
             $data[$field]=$input[$field];
         }
         $address=trim((string)($input['browserUrl']??''));
-        if ($data['browser']==='custom' || $address!=='') {
+        if ($data['browser']==='custom') {
             if (!DocumentSearch::validEndpoint($address,false)) throw new \InvalidArgumentException('Für die Browsersuche eine HTTPS-Adresse mit /search ohne Parameter angeben.');
         }
-        $data['browserUrl']=$address;
+        $data['browserUrl']=$data['browser']==='custom'?$address:$this->preferences()['browserUrl'];
         $data['monthlyLimit']=max(0,min(100000,(int)($input['monthlyLimit']??0)));
         $data['cacheDays']=max(0,min(30,(int)($input['cacheDays']??0)));
         $data['autoSds']=($input['autoSds']??false)===true;

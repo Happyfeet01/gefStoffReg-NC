@@ -69,6 +69,7 @@ jobs:
           node tests/inventory-navigation.js
           node tests/sds-ui.js
           node tests/site-import.js
+          node tests/site-scroll.js
           node tests/document-search.js
           php tests/document-search.php
           php tests/research-response.php

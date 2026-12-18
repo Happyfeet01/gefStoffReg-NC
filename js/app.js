@@ -20,6 +20,7 @@ async function load(){
     }
     const data=await r.json();state.products=data.products;state.locations=data.locations;state.permissions=data.permissions||{};
     $('manage-shares').hidden=!state.permissions.manage;
+    $('site-launch').hidden=!state.permissions.manage;
     $('new-product').hidden=!state.permissions.editBasic;
     $('add-location').hidden=!state.permissions.manage;
     render();$('load-error').hidden=true;
@@ -724,7 +725,228 @@ $('scan-photo-input').addEventListener('cancel',()=>{$('scan-status').textConten
 $('scan-manual').addEventListener('click',()=>{close('scan-dialog');$('product-form').elements.ean.focus()});
 $('export-xlsx').href=url('/api/export/xlsx');
 $('export-csv').href=url('/api/export/csv');
+mountSites();
 setView('lager');
 load();
 
 
+
+// Read only the first worksheet and the shared string table. Never evaluate formulas.
+async function siteWorkbook(file) {
+    if (file.size > 5000000) throw Error('Datei größer als 5 MB.');
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const view = new DataView(bytes.buffer);
+    const word = i => view.getUint16(i,true);
+    const long = i => view.getUint32(i,true);
+    const decode = b => new TextDecoder().decode(b);
+    let end = bytes.length - 22;
+    while (end >= 0 && long(end)!==0x06054b50) end--;
+    if (end<0 || word(end+10)>512) throw Error('Keine unterstützte XLSX-Datei.');
+    const parts = new Map();
+    let offset = long(end+16);
+    for(let i=0;i<word(end+10);i++){
+        if(long(offset)!==0x02014b50) throw Error('Ungültiges ZIP-Verzeichnis.');
+        const name = decode(bytes.slice(offset+46,offset+46+word(offset+28)));
+        parts.set(name,offset);
+        offset += 46+word(offset+28)+word(offset+30)+word(offset+32);
+    }
+    async function xml(name){
+        const p = parts.get(name);
+        if(p===undefined) throw Error('Arbeitsblatt fehlt: '+name);
+        const pos = long(p+42);
+        const start = pos+30+word(pos+26)+word(pos+28);
+        let stream = new Blob([bytes.slice(start,start+long(p+20))]).stream();
+        if(word(p+10)===8) stream=stream.pipeThrough(new DecompressionStream('deflate-raw'));
+        else if(word(p+10)!==0) throw Error('Unbekannte Komprimierung.');
+        const reader=stream.getReader(), chunks=[];
+        let size=0;
+        while(true){
+            const {done,value}=await reader.read();
+            if(done) break;
+            if((size+=value.length)>8000000){await reader.cancel();throw Error('Arbeitsblatt zu groß.')}
+            chunks.push(value);
+        }
+        const src=await new Blob(chunks).text();
+        if(/<!DOCTYPE/i.test(src)) throw Error('Ungültiges XML.');
+        const doc=new DOMParser().parseFromString(src,'application/xml');
+        if(doc.querySelector('parsererror')) throw Error('XML-Lesefehler.');
+        return doc;
+    }
+    const strings=parts.has('xl/sharedStrings.xml') ?
+        Array.from((await xml('xl/sharedStrings.xml')).querySelectorAll('si'),n=>n.textContent):[];
+    const sheet=await xml('xl/worksheets/sheet1.xml');
+    const matrix=[];
+    for(const row of sheet.querySelectorAll('sheetData > row')){
+        const cells=[];
+        for(const c of row.querySelectorAll('c')){
+            if(c.querySelector('f') || c.getAttribute('t')==='e') throw Error('Formel oder Fehler in '+c.getAttribute('r')+'. Bitte als Werte einfügen.');
+            const letters=c.getAttribute('r').match(/^[A-Z]+/)[0];
+            const index=Array.from(letters).reduce((n,s)=>n*26+s.charCodeAt(0)-64,0)-1;
+            const v=c.querySelector('v, is')?.textContent??'';
+            const value=c.getAttribute('t')==='s'?strings[Number(v)]:v;
+            if(value?.trim()) cells[index]=value.trim();
+        }
+        if(cells.length) matrix.push(cells);
+    }
+    return siteMatrix(matrix);
+}
+
+function siteMatrix(matrix){
+    const header=matrix.findIndex(r=>/^lieferant$/i.test(r[1]) && /^einsatz für$/i.test(r[2]));
+    if(header<0) throw Error('Spalten Lieferant und Einsatz für fehlen.');
+    const sites=Array.from(matrix[header].slice(3));
+    if(!sites.length || sites.some(s=>!s) || new Set(sites.map(siteKey)).size!==sites.length)
+        throw Error('Standortnamen fehlen oder sind doppelt.');
+    const rows=[];
+    for(const cells of matrix.slice(header+1)){
+        if(!cells[0] || cells.length>sites.length+3) throw Error('Produktname fehlt oder Wert ohne Standort.');
+        const base={name:cells[0],supplier:cells[1]||'',purpose:cells[2]||'',product:0,quantity:'',location:'',note:''};
+        const before=rows.length;
+        sites.forEach((site,i)=>{if(cells[i+3]) rows.push({...base,site,raw:cells[i+3]})});
+        if(before===rows.length) rows.push({...base,site:'',raw:''});
+    }
+    return {sites,rows};
+}
+function siteKey(value){return value.trim().replace(/\s+/g,' ').toLowerCase()}
+function siteMerge(current,incoming){
+    const data=structuredClone(current);
+    const key=r=>JSON.stringify([r.site,r.name,r.supplier,r.purpose].map(siteKey));
+    const known=new Map(data.rows.map(r=>[key(r),r]));
+    let skipped=0, conflicts=0;
+    for(const site of incoming.sites) if(!data.sites.some(s=>siteKey(s)===siteKey(site))) data.sites.push(site);
+    for(const r of incoming.rows){
+        const item={...r,site:data.sites.find(s=>siteKey(s)===siteKey(r.site))||''};
+        const old=known.get(key(item));
+        if(old){
+            if(old.raw!==item.raw){old.conflict=item.raw;conflicts++}
+            else skipped++;
+        }else{
+            known.set(key(item),item);
+            data.rows.push(item);
+        }
+    }
+    return {data,skipped,conflicts};
+}
+function mountSites(){
+    const launch=button('Standorte & Import',()=>open().catch(fail));
+    launch.id='site-launch';
+    launch.hidden=true;
+    $('manage-shares').before(launch);
+    const dialog=el('dialog');
+    dialog.id='site-register';
+    $('gsk-app').append(dialog);
+    let data, selected=null, dirty=false, message='';
+    const fail=e=>{message=e.message; if(dialog.open) draw(); else notice(message,true)};
+    const changed=()=>{dirty=true; dialog.querySelector('[data-save]').disabled=false};
+    const leave=()=>!dirty || confirm('Ungespeicherte Änderungen verwerfen?');
+    dialog.oncancel=e=>{if(!leave())e.preventDefault()};
+    async function open(){
+        data=await request('/api/sites',{action:'read'});
+        dirty=false;message='';selected=null;
+        draw();dialog.showModal();
+    }
+    function draw(){
+        dialog.replaceChildren();
+        const header=el('div','site-bar');
+        const save=button('Änderungen speichern',async()=>{
+            if(data.rows.some(r=>r.conflict!==undefined)){message='Bitte alle abweichenden Werte klären.';draw();return}
+            if(!confirm('Standortliste und bestätigte Zuordnungen speichern? Es erfolgt keine Bestandsbuchung.'))return;
+            await submit('save');
+        });
+        save.dataset.save='1';save.disabled=!dirty;
+        const file=el('input'); file.type='file';file.accept='.xlsx';file.hidden=true;
+        file.onchange=async()=>{
+            if(!file.files[0])return;
+            try{
+                const source=await siteWorkbook(file.files[0]);
+                const merged=siteMerge(data,source);
+                message='Vorschau · '+source.sites.length+' Standorte · '+(merged.data.rows.length-data.rows.length)+' neue Einträge · '+merged.skipped+' unverändert · '+merged.conflicts+' Konflikte';
+                selected=null;data=merged.data;dirty=true;draw();
+            }catch(e){fail(e)}
+        };
+        header.append(el('h2','','Standortregister'),file,button('Excel importieren',()=>file.click()),save,
+            button('Schließen',()=>{if(leave())dialog.close()}));
+        dialog.append(header,el('p','hint',message||'XLSX mit Produkt, Lieferant, Einsatz für und einer Spalte je Standort auswählen.'));
+        const tabs=el('div','site-tabs');
+        for(const site of [null,...data.sites,...(data.rows.some(r=>!r.site)?['']:[])]){
+            const tab=button(site===null?'Alle Standorte':site||'Ohne Standort',()=>{selected=site;draw()});
+            tab.setAttribute('aria-pressed',String(selected===site));
+            tabs.append(tab);
+        }
+        tabs.append(button('+ Standort',()=>{
+            const name=prompt('Name des neuen Standorts')?.trim();
+            if(!name)return;
+            if(data.sites.some(s=>siteKey(s)===siteKey(name))){message='Standort bereits vorhanden.';draw();return}
+            data.sites.push(name);selected=name;dirty=true;draw();
+        }));
+        dialog.append(tabs);
+        tabs.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+        if(selected && !dirty){
+            const tools=el('div','site-bar');
+            const link=el('a','','Excel herunterladen');
+            link.href=url('/api/site-export')+'?'+new URLSearchParams({site:selected});
+            tools.append(link,button('Excel-Link erstellen',()=>{
+                if(confirm('Leselink für zugeordnete Produkte dieses Standorts für 7 Tage erstellen? Jeder mit Link kann die aktuelle Datei abrufen. Ein alter Link verfällt.'))submit('share');
+            }));
+            if(data.links.some(x=>x.site===selected && x.until*1000>Date.now()))
+                tools.append(button('Link widerrufen',()=>submit('revoke')));
+            if(data.token){
+                const field=el('input');field.readOnly=true;
+                field.value=link.href+'&token='+data.token;field.onclick=()=>field.select();
+                tools.append(field);delete data.token;
+            }
+            dialog.append(tools);
+        }
+        const rows=data.rows.filter(r=>selected===null || r.site===selected);
+        dialog.append(el('p','hint',rows.length+' Einträge · Originalwerte inklusive 0 und X bleiben ungebucht. Nur passende Varianten zuordnen. Entwürfe bleiben intern.'));
+        const list=el('div','site-list');
+        for(const r of rows){
+            const card=el('div','site-card');
+            const info=el('div');
+            info.append(el('strong','',r.name),el('p','',[r.site,r.supplier,r.purpose].filter(Boolean).join(' · ')),
+                el('span','','Originalwert '+(r.raw||'–')));
+            if(r.conflict!==undefined){
+                const resolve=use=>{if(use)r.raw=r.conflict;delete r.conflict;draw()};
+                info.append(button('Bisherigen behalten',()=>resolve(false)),button('Neu übernehmen ('+r.conflict+')',()=>resolve(true)));
+            }
+            if(!r.site){
+                const assign=el('select');assign.add(new Option('Standort wählen',''));
+                data.sites.forEach(s=>assign.add(new Option(s,s)));
+                assign.onchange=()=>{r.site=assign.value;dirty=true;draw()};
+                info.append(assign);
+            }
+            const match=el('div'),select=el('select');
+            select.setAttribute('aria-label','Produkt für '+r.name);
+            select.add(new Option('Entwurf – nicht zugeordnet','0'));
+            const exact=p=>siteKey(p.name)===siteKey(r.name);
+            const products=[...state.products].sort((a,b)=>Number(exact(b))-Number(exact(a))||a.name.localeCompare(b.name));
+            for(const p of products)select.add(new Option((exact(p)?'Namensgleich · ':'')+[p.name,p.manufacturer,p.article,p.pack_size+' '+p.unit,'#'+p.id].filter(Boolean).join(' · '),String(p.id)));
+            select.value=String(r.product);
+            const detail=el('div');
+            function refresh(){
+                detail.replaceChildren();
+                const p=products.find(x=>x.id===r.product);
+                if(!p){detail.textContent=products.some(exact)?'Namensgleichheit prüfen':'Neuer Entwurf';return}
+                detail.append(el('span','',[p.ufi,p.ghs,p.h_statements].filter(Boolean).join(' · ')));
+                if(p.sds_id){const a=el('a','','SDB öffnen');a.href=url('/api/files/'+p.sds_id);a.target='_blank';a.rel='noopener';detail.append(a)}
+            }
+            select.onchange=()=>{r.product=Number(select.value);changed();refresh()};
+            refresh();match.append(select,detail);
+            const fields=el('div');
+            for(const [key,label] of [['location','Lagerort'],['quantity','Bestand mit Einheit'],['note','Interne Notiz']]){
+                const input=el('input');input.placeholder=label;input.setAttribute('aria-label',label);
+                input.value=r[key];input.maxLength=240;input.oninput=()=>{r[key]=input.value;changed()};fields.append(input);
+            }
+            card.append(info,match,fields);list.append(card);
+        }
+        dialog.append(list);
+    }
+    async function submit(action){
+        dialog.inert=true;
+        try{
+            data=await request('/api/sites',action==='save'?{...data,action}:{action,revision:data.revision,site:selected});
+            dirty=false;message=action==='share'?'Link jetzt kopieren. Er wird nur einmal angezeigt.':'Gespeichert.';
+            draw();
+        }catch(e){fail(e)}finally{dialog.inert=false}
+    }
+}

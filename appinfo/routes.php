@@ -2,6 +2,8 @@
 declare(strict_types=1);
 
 return ['routes' => [
+    ['name' => 'inventory#sites', 'url' => '/api/sites', 'verb' => 'POST'],
+    ['name' => 'inventory#siteExport', 'url' => '/api/site-export', 'verb' => 'GET'],
     ['name' => 'supportNotice#status', 'url' => '/support-notice', 'verb' => 'GET'],
     ['name' => 'supportNotice#dismiss', 'url' => '/support-notice', 'verb' => 'POST'],
     ['name' => 'inventory#saveApiKey', 'url' => '/api/settings/key', 'verb' => 'POST'],

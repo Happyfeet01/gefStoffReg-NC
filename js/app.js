@@ -87,7 +87,8 @@ function render(){
     top.append(details);card.append(top);
     if(state.siteIds){
         for(const row of scope.rows.filter(r=>r.product===p.id)){
-            card.append(el('div','card-locations',[row.site,row.location,row.quantity||'Bestand offen'].filter(Boolean).join(' · ')));
+            card.append(el('div','card-locations',[row.site,row.location,row.quantity?'Register: '+row.quantity:''].filter(Boolean).join(' · ')));
+            siteStockView(card,row,p,state.register);
         }
     }else{
     const total=p.stock.reduce((a,s)=>a+s.packs,0);const quantity=el('div','card-stock');quantity.append(el('strong','',`${format(total*p.pack_size)} ${p.unit}`),el('small','',`${format(total)} × ${format(p.pack_size)} ${p.unit}`));card.append(quantity);
@@ -154,7 +155,7 @@ function openProduct(p=null,fromSite=null){
     for(const [name,value] of Object.entries({name:row.name,manufacturer:row.maker,article:row.article,ean:row.ean,ufi:row.ufi,use_area:row.purpose})){
         f.elements[name].value=value||'';
     }
-    const pack=/^(\d+(?:[,.]\d+)?)\s*(kg|g|l|ml|Stück)$/i.exec(row.pack||'');
+    const pack=/^(\d+(?:[,.]\d+)?)\s*(kg|g|l|ml|Stück)$/i.exec(effectivePack(row));
     f.elements.unit.value='';
     if(pack){
         f.elements.pack_size.value=pack[1].replace(',','.');
@@ -529,9 +530,16 @@ $('label-input').addEventListener('change',async event=>{
     if(possibleEan)box.append(buttonElement('Erkannte EAN '+possibleEan[0]+' suchen',()=>{$('product-form').elements.ean.value=possibleEan[0];lookupEan()}));
   }catch(err){lookupMessage(err.message+' Du kannst die Angaben weiterhin von Hand eintragen.')}finally{event.currentTarget.value=''}
 });
-function openStock(p){
+function openStock(p,scope=null){
+  state.bookingScope=scope;
   state.stockProduct=p;$('stock-form').reset();$('stock-title').textContent=p.name;
   optionize($('stock-location'),String(p.stock.find(s=>s.packs>0)?.location_id||state.locations[0]?.id||''));
+  $('stock-location').disabled=!!scope;
+  if(scope){
+    $('stock-title').textContent=p.name+' · '+scope.site;
+    $('stock-location').replaceChildren(new Option(scope.place.name,String(scope.place.id)));
+    $('stock-location').value=String(scope.place.id);
+  }
   updateStockContext();show('stock-dialog');
 }
 function updateStockContext(){const p=state.stockProduct;if(!p)return;const s=p.stock.find(s=>s.location_id===Number($('stock-location').value));$('stock-context').textContent=`Aktuell an diesem Ort: ${format(s?.packs||0)} Gebinde à ${format(p.pack_size)} ${p.unit}.`}
@@ -586,7 +594,10 @@ $('product-form').addEventListener('submit',async event=>{
 });
 $('stock-form').addEventListener('submit',async event=>{
   event.preventDefault();const save=$('save-stock');save.disabled=true;
-  try{await request('/api/stock',{product_id:state.stockProduct.id,location_id:Number($('stock-location').value),action:$('stock-action').value,packs:Number($('stock-packs').value),note:$('stock-note').value});close('stock-dialog');await load();notice('Bestand gebucht.')}
+  const scope=state.bookingScope;
+  try{
+    if(scope && Number($('stock-location').value)!==scope.place.id)throw Error('Lagerort erneut prüfen.');
+    await request('/api/stock',{...(scope?{site:scope.site,siteRevision:scope.revision,expectedPacks:scope.before}:{}),product_id:state.stockProduct.id,location_id:Number($('stock-location').value),action:$('stock-action').value,packs:Number($('stock-packs').value),note:$('stock-note').value});close('stock-dialog');await load();scope?.after?.refresh();notice('Bestand gebucht.')}
   catch(err){notice(err.message,true)}finally{save.disabled=false}
 });
 const shareRoleLabels={reader:'Lesen',stock_editor:'Lager bearbeiten',hazard_editor:'Gefahrstoffdaten bearbeiten',manager:'Verwalten'};
@@ -946,7 +957,7 @@ function siteMatrix(matrix){
 function siteKey(value){return value.trim().replace(/\s+/g,' ').toLowerCase()}
 function siteMerge(current,incoming){
     const data=structuredClone(current);
-    const key=r=>JSON.stringify([r.site,r.name,r.supplier,r.purpose,r.maker||"",r.article||"",r.ean||"",r.ufi||"",r.pack||"",r.sourceLocation||""].map(siteKey));
+    const key=r=>JSON.stringify([r.site,r.name,r.supplier,r.purpose,r.maker||"",r.article||"",r.ean||"",r.ufi||"",effectivePack(r),r.sourceLocation||""].map(siteKey));
     const known=new Map(data.rows.map(r=>[key(r),r]));
     let skipped=0, conflicts=0;
     for(const site of incoming.sites) if(!data.sites.some(s=>siteKey(s)===siteKey(site))) data.sites.push(site);
@@ -1040,6 +1051,7 @@ function sitePreselection(row,matches){
 }
 function siteSuggestions(row,products){
     const terms=siteTerms(row.name);
+    const sourcePack=effectivePack(row);
     const same=(a,b)=>a && b && siteKey(String(a))===siteKey(String(b));
     const compact=s=>String(s||'').replace(/[-\s]/g,'').toUpperCase();
     const out=[];
@@ -1056,7 +1068,7 @@ function siteSuggestions(row,products){
         const partial=!name && !similar && siteTermMatch(terms,p.name);
         if(!name && !similar && !partial && !ean && !ufi && !(maker && code))continue;
         const pack=v=>String(v).replace(/\s/g,'').replace(',','.').toLowerCase();
-        const variant=row.pack && pack(row.pack)!==pack(String(p.pack_size)+p.unit);
+        const variant=sourcePack && pack(sourcePack)!==pack(String(p.pack_size)+p.unit);
         const strong=!!(name && !conflict && !variant && (ean || (maker && code)));
         const reason=conflict?'Widerspruch':variant?'Gebinde prüfen':ean?'EAN':maker && code?'Hersteller + Artikel':ufi?'UFI':partial?'Namensbestandteile':'Name';
         out.push({p,strong,reason,rank:conflict||variant?0:strong?3:ean||ufi||code?2:partial?0.5:1});
@@ -1250,7 +1262,7 @@ function restoreSiteViewport(panel,position){
 }
 function sameSiteDraft(a,b){
     if(!a || !b || JSON.stringify(a.sites)!==JSON.stringify(b.sites) || a.rows.length!==b.rows.length)return false;
-    const keys=['name','supplier','purpose','site','raw','location','quantity','note','ean','maker','article','ufi','pack','sourceLocation'];
+    const keys=['name','supplier','purpose','site','raw','location','quantity','note','ean','maker','article','ufi','pack','sourceLocation','stockPlace'];
     return a.rows.every((row,i)=>row.product===b.rows[i].product &&
         keys.every(k=>(row[k]||'').trim()===(b.rows[i][k]||'').trim()));
 }
@@ -1272,6 +1284,72 @@ async function storeSiteDraft(draft){
         throw error;
     }
 }
+// Excel values are evidence, never transactions. Derive previews on read for old registers too.
+function excelSize(row){
+    const source=(row.pack||row.supplier||'').trim().replace(/\bca\.(?=\d)/gi,'ca. ');
+    const sizes=[...source.matchAll(/(?<![\d.,-])(\d+(?:[.,]\d+)?)\s*(kilogramm|kg|gramm|g|milliliter|ml|liter|l|stück)\b/gi)];
+    const ambiguous=/\d\s*(?:[x×*–-]|bis)\s*\d|\d\s*(?:tabs|tabletten)\b|\/\s*(?:l|kg)\b/i.test(source);
+    const approx=/\b(?:ca\.?|circa|etwa)\s*\d|[~≈]\s*\d/i.test(source);
+    const valid=sizes.length===1 && !ambiguous;
+    const size=valid?Number(sizes[0][1].replace(',','.')):0;
+    const u=valid?sizes[0][2].toLowerCase():'';
+    const unit=({kilogramm:'kg',gramm:'g',milliliter:'ml',liter:'l',stück:'Stück'})[u]||u;
+    const pack=size>0 && size<=1000000?size+' '+unit:'';
+    return {pack,size,unit,approx};
+}
+function effectivePack(row){
+    if(row.pack)return row.pack;
+    const value=excelSize(row);
+    return value.approx?'':value.pack;
+}
+function excelAmount(row){
+    const raw=String(row.raw??'').trim();
+    const {pack,size,unit,approx}=excelSize(row);
+    const count=/^\d+(?:[.,]\d{1,3})?$/.test(raw)?Number(raw.replace(',','.')):NaN;
+    if(!Number.isFinite(count)||count>1000000)return {pack,review:true,text:'Anzahl prüfen: '+(raw||'fehlt')};
+    const amount=format(count)+' Gebinde';
+    if(!pack)return {pack,review:true,text:amount+' · Gebindegröße prüfen'};
+    const total=new Intl.NumberFormat('de-DE',{maximumFractionDigits:9}).format(count*size)+' '+unit;
+    const text=amount+' × '+(approx?'ca. ':'')+format(size)+' '+unit+' = '+(approx?'ca. ':'')+total;
+    return {pack,text,review:approx,quantity:approx?'':text};
+}
+function completeExcel(row){
+    if(row.conflict!==undefined || !row.site)return;
+    const value=excelAmount(row);
+    if(!row.pack && value.pack && !value.review)row.pack=value.pack;
+    if(!row.quantity?.trim() && value.quantity)row.quantity=value.quantity;
+}
+// A free-text location or a product match alone cannot establish ownership.
+function sitePlace(row,register,locations){
+    const name=siteKey(row.location||'');
+    if(!row.site || !row.product || !name)return null;
+    const candidates=locations.filter(l=>siteKey(l.name)===name);
+    if(candidates.length!==1)return null;
+    const place=candidates[0];
+    if(register.sites.some(s=>s!==row.site && siteKey(s)===name))return null;
+    if(register.rows.some(other=>other!==row && siteKey(other.location||'')===name &&
+        (other.site!==row.site || other.product===row.product)))return null;
+    return place;
+}
+function siteStockView(box,row,p,register,after){
+    const value=excelAmount(row);
+    if(row.raw || row.supplier){
+        box.append(el('p',value.review?'badge warn':'hint','Excel · '+value.text+(value.review?' · Bitte prüfen':'')));
+    }
+    const place=sitePlace(row,register,state.locations);
+    if(!place || String(place.id)!==row.stockPlace){
+        box.append(el('p','hint',place?'Buchungsort unter Standorte bestätigen.':'Kein eindeutiger Buchungsort.'));
+        return;
+    }
+    const entry=p.stock.find(s=>s.location_id===place.id);
+    const label=entry?format(entry.packs)+' Gebinde × '+format(p.pack_size)+' '+p.unit+' = '+format(entry.packs*p.pack_size)+' '+p.unit:'Noch keine Buchung';
+    box.append(el('strong','card-stock',place.name+' · '+label));
+    if(state.permissions.stock)box.append(button('Bestand ändern · '+place.name,()=>{
+        if(after && !after.ready())return;
+        openStock(p,{place,site:row.site,revision:register.revision,before:entry?.packs??0,after});
+    }));
+}
+
 function mountSites(){
     $('inventory-site').onchange=render;
     $('review-site').onclick=()=>$('site-launch').click();
@@ -1295,6 +1373,7 @@ function mountSites(){
             try{
                 const source=mappedSites(matrix,Number(line.value),selectors.map(x=>x.value),fixed.value);
                 const merged=siteMerge(data,source);
+                for(const row of merged.data.rows.slice(data.rows.length))completeExcel(row);
                 if(merged.data.rows.length>3000 || merged.data.sites.length>64)throw Error('Register zu groß. Maximal 3000 Einträge an 64 Standorten.');
                 if(merged.data.rows.some(r=>Object.values(r).some(v=>typeof v==='string' && Array.from(v).length>240)) || merged.data.sites.some(n=>Array.from(n).length>100))
                     throw Error('Ein Zellwert überschreitet 240 Zeichen oder ein Standort 100 Zeichen.');
@@ -1604,7 +1683,7 @@ function mountSites(){
             select.onchange=()=>{
                 const previous=r.product;
                 r.product=Number(select.value);
-                if(previous!==r.product)changed();
+                if(previous!==r.product){r.stockPlace='';changed()}
                 if(!r.product){draw(card);return}
                 const keys=['name','supplier','purpose','maker','pack','ean','ufi','article'];
                 const others=data.rows.filter(x=>x!==r && !x.product && x.site && x.site!==r.site &&
@@ -1652,14 +1731,15 @@ function mountSites(){
             }
             for(const [key,label] of [['location','Lagerort'],['quantity','Bestand mit Einheit'],['note','Interne Notiz']]){
                 const input=el('input');input.placeholder=label;input.setAttribute('aria-label',label);
-                input.value=r[key]||'';input.maxLength=240;
-                input.oninput=()=>{r[key]=input.value;updateFilter();changed()};
+                input.value=r[key]||'';
+                if(key==='location')input.onchange=()=>draw(card);input.maxLength=240;
+                input.oninput=()=>{r[key]=input.value;if(key==='location')r.stockPlace='';updateFilter();changed()};
                 if(key==='location'){
                     const usePlace=name=>{
                         if(!name || name===input.value)return;
                         if(input.value.trim() && !confirm('Lagerort „'+input.value+'“ für '+(r.site||'diesen Eintrag')+' durch „'+name+'“ ersetzen?'))return;
                         input.value=name;
-                        input.oninput();
+                        input.oninput();draw(card);
                     };
                     if(places.length){
                         const group=el('div','site-stock-places');
@@ -1682,6 +1762,29 @@ function mountSites(){
                     }
                 }
                 fields.append(input);
+            }
+            const product=state.products.find(p=>p.id===r.product);
+            const place=sitePlace(r,data,state.locations);
+            if(place && product){
+                const linked=r.stockPlace===String(place.id);
+                fields.append(button(linked?'Buchungsort lösen':'Buchungsort bestätigen',()=>{
+                    if(!linked && !confirm(place.name+' für '+product.name+' ausschließlich '+r.site+' zuordnen? Bitte tatsächlichen Lagerort prüfen.'))return;
+                    r.stockPlace=linked?'':String(place.id);changed();draw(card);
+                }));
+            }
+            if(product){
+                siteStockView(info,r,product,data,{
+                    ready(){if(dirty||busy){notice('Bitte zuerst speichern.',true);return false}return true},
+                    refresh(){data=structuredClone(state.register);draw(card)}
+                });
+            }else if(r.raw || r.pack){
+                const value=excelAmount(r);
+                info.append(el('p',value.review?'badge warn':'hint','Excel · '+value.text+(value.review?' · Bitte prüfen':'')));
+            }
+            const proposed={...r};
+            completeExcel(proposed);
+            if(proposed.quantity!==r.quantity || proposed.pack!==r.pack){
+                fields.append(button('Leere Felder aus Excel ergänzen',()=>{completeExcel(r);changed();draw(card)}));
             }
             card.append(info,match,fields);list.append(card);
         }

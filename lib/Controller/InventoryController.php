@@ -723,6 +723,11 @@ class InventoryController extends Controller {
                 ->andWhere($qb->expr()->eq('location_id', $qb->createNamedParameter($lid)))
                 ->executeQuery()->fetchAssociative();
             $before = $record ? (int)$record['milli'] : 0;
+            if (array_key_exists('site', $input)) {
+                if (!$this->access->canManage()) throw new \InvalidArgumentException('Standortzugriff fehlt.');
+                SiteRegister::checkBooking((new SiteRegister($this->db))->read(), $input,
+                    $this->rows('gsk_location'), $pid, $lid, $before);
+            }
             $after = $action === 'set' ? $amount : $before + ($action === 'add' ? $amount : -$amount);
             if ($after < 0) throw new \InvalidArgumentException('Entnahme übersteigt den Bestand.');
             if ($record) {

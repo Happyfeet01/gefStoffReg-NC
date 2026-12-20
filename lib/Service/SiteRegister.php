@@ -41,7 +41,7 @@ final class SiteRegister {
         $items = [];
         foreach ($rows as $item) {
             $clean = [];
-            foreach (['name','supplier','purpose','site','raw','location','quantity','note','ean','maker','article','ufi','pack','sourceLocation'] as $field) {
+            foreach (['name','supplier','purpose','site','raw','location','quantity','note','ean','maker','article','ufi','pack','sourceLocation','stockPlace'] as $field) {
                 $clean[$field] = self::label($item[$field] ?? '');
             }
             $id = $item['product'] ?? 0;
@@ -52,6 +52,37 @@ final class SiteRegister {
             $items[] = $clean + ['product'=>$id];
         }
         return ['sites'=>$sites,'rows'=>$items];
+    }
+
+    public static function checkBooking(array $data, array $input, array $locations, int $pid, int $lid, int $before): void {
+        $site = $input['site'] ?? '';
+        $expected = $input['expectedPacks'] ?? null;
+        if (!$site || !in_array($site, $data['sites'], true) || ($input['siteRevision'] ?? null) !== $data['revision']
+            || !is_numeric($expected) || (int)round((float)$expected * 1000) !== $before) {
+            throw new \InvalidArgumentException('Standort oder Bestand geändert. Bitte neu laden.');
+        }
+        $key = static fn(string $s): string => mb_strtolower(preg_replace('/\s+/u', ' ', trim($s)));
+        $names = array_column($locations, 'name', 'id');
+        $name = $key($names[$lid] ?? '');
+        if ($name === '' || count(array_keys(array_map($key, $names), $name, true)) !== 1) {
+            throw new \InvalidArgumentException('Lagerort nicht eindeutig.');
+        }
+        foreach ($data['sites'] as $other) {
+            if ($other !== $site && $key($other) === $name) {
+                throw new \InvalidArgumentException('Lagerort gehört zu einem anderen Standort.');
+            }
+        }
+        $matches = 0;
+        foreach ($data['rows'] as $row) {
+            if ($key($row['location'] ?? '') !== $name) continue;
+            if ($row['site'] !== $site) throw new \InvalidArgumentException('Standort nicht eindeutig.');
+            if ($row['product'] !== $pid) continue;
+            if (($row['stockPlace'] ?? '') !== (string)$lid) {
+                throw new \InvalidArgumentException('Buchungsort nicht bestätigt.');
+            }
+            $matches++;
+        }
+        if ($matches !== 1) throw new \InvalidArgumentException('Produktzuordnung nicht eindeutig.');
     }
 
     // One atomic compare-and-swap for the entire import, including empty sites.

@@ -1542,16 +1542,22 @@ function mountSites(){
         const workspace=el('section','workspace'),heading=el('div','section-head');
         const captions=el('div');
         captions.append(el('h2','','Produkte & Zuordnung'),el('p','hint','Originalwerte bleiben ungebucht. Nur passende Varianten zuordnen.'));
-        const search=el('input','site-list-search');search.type='search';search.placeholder='Produkt oder Lieferant suchen';
+        const search=el('input','site-list-search');search.type='search';search.placeholder='Produkt, Lieferant oder Lagerort suchen';
         search.setAttribute('aria-label',search.placeholder);
         heading.append(captions,search);
         workspace.append(heading);
         const list=el('div','site-list');
+        const locationNames=new Map((state.locations||[]).map(place=>[place.id,place.name]));
+        const stockPlaces=new Map(state.products.map(product=>[product.id,
+            [...new Set((product.stock||[]).filter(stock=>stock.packs>0)
+                .map(stock=>locationNames.get(stock.location_id)).filter(Boolean))]]));
         const indexes=new Map(data.rows.map((row,index)=>[row,index]));
         for(const r of rows){
             const card=el('div','site-card');
             card.dataset.row=String(indexes.get(r));
-            card.dataset.filter=siteKey([r.name,r.supplier,r.site,r.purpose].join(' '));
+            const places=stockPlaces.get(r.product)||[];
+            const updateFilter=()=>{card.dataset.filter=siteKey([r.name,r.supplier,r.site,r.purpose,r.location,...places].join(' '))};
+            updateFilter();
             const info=el('div');
             info.append(el('strong','',r.name),el('p','',[r.site,r.supplier,r.purpose,r.maker,r.article,r.ean,r.ufi,r.pack].filter(Boolean).join(' · ')),
                 el('span','','Originalwert '+(r.raw||'–')));
@@ -1646,7 +1652,36 @@ function mountSites(){
             }
             for(const [key,label] of [['location','Lagerort'],['quantity','Bestand mit Einheit'],['note','Interne Notiz']]){
                 const input=el('input');input.placeholder=label;input.setAttribute('aria-label',label);
-                input.value=r[key];input.maxLength=240;input.oninput=()=>{r[key]=input.value;changed()};fields.append(input);
+                input.value=r[key]||'';input.maxLength=240;
+                input.oninput=()=>{r[key]=input.value;updateFilter();changed()};
+                if(key==='location'){
+                    const usePlace=name=>{
+                        if(!name || name===input.value)return;
+                        if(input.value.trim() && !confirm('Lagerort „'+input.value+'“ für '+(r.site||'diesen Eintrag')+' durch „'+name+'“ ersetzen?'))return;
+                        input.value=name;
+                        input.oninput();
+                    };
+                    if(places.length){
+                        const group=el('div','site-stock-places');
+                        group.append(el('small','hint','Kataster · alle Standorte'));
+                        for(const name of places){
+                            const apply=button(name,()=>usePlace(name));
+                            apply.className='secondary';
+                            apply.setAttribute('aria-label',name+' für '+(r.site||'diesen Eintrag')+' übernehmen');
+                            group.append(apply);
+                        }
+                        fields.append(group);
+                    }
+                    if(locationNames.size){
+                        const choose=el('select','site-location-picker');
+                        choose.setAttribute('aria-label','Lagerort aus dem Kataster für '+r.name+' wählen');
+                        choose.add(new Option('Lagerort aus Kataster wählen …',''));
+                        for(const name of locationNames.values())choose.add(new Option(name,name));
+                        choose.onchange=()=>{usePlace(choose.value);choose.value=''};
+                        fields.append(choose);
+                    }
+                }
+                fields.append(input);
             }
             card.append(info,match,fields);list.append(card);
         }

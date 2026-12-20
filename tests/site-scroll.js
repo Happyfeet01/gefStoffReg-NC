@@ -20,7 +20,7 @@ window.confirm=()=>true;
 ${app.slice(app.indexOf('function el('),app.indexOf('// Navigation is a view'))}
 ${app.slice(app.indexOf('function siteKey'))}
 let writes=0,offline=false;
-const state={permissions:{manage:true,editSafety:true},archive:{area:el('div'),changes(){}},products:[{id:7,name:'Sample',unit:'kg',pack_size:3}]};
+const state={permissions:{manage:true,editSafety:true},archive:{area:el('div'),changes(){}},locations:[{id:1,name:'Technik'},{id:2,name:'Lager'},{id:3,name:'Garage'}],products:[{stock:[{location_id:1,packs:2},{location_id:2,packs:1},{location_id:3,packs:0}],id:7,name:'Sample',unit:'kg',pack_size:3}]};
 let db={sites:['A','B'],revision:4,links:[],rows:Array.from({length:166},(_,i)=>({site:i===0?'A':'B',name:i===0||i===90?'Sample':'Other '+i,product:0,purpose:'Test',supplier:'Supplier'}))};
 async function request(path,body){
     if(body.action==='save'){
@@ -44,8 +44,19 @@ function check(ok,msg){if(!ok)throw Error(msg)}
     card().querySelector('.site-match-detail button').click();await tick();
     check(Math.abs(y()-start)<3,'jump after confirmation '+y());
     check(search().value==='Test','filter lost');
+    const locationInput=()=>card().querySelector('input[placeholder="Lagerort"]');
+    const places=card().querySelectorAll('.site-stock-places button');
+    check(places.length===2 && !locationInput().value,'stock suggestions');
+    check(card().querySelector('.site-location-picker').options.length===4,'all storage places');
+    places[0].click();
+    check(locationInput().value==='Technik','apply place');
+    window.confirm=()=>false;
+    places[1].click();
+    check(locationInput().value==='Technik','preserve existing place');
+    window.confirm=()=>true;
     card().querySelector('[data-keep-draft]').click();await tick();
     check(writes===1 && db.rows[0].product===7 && db.rows[90].product===7,'not saved');
+    check(db.rows[90].location==='Technik' && !db.rows[0].location && locationInput().value==='Technik','site separation');
     check(Math.abs(y()-start)<3,'jump after save '+y());
     const note=card().querySelector('input[placeholder="Interne Notiz"]');
     note.value='pending';note.oninput();offline=true;

@@ -1,4 +1,4 @@
-const state = {view:'lager',permissions:{},shareRevision:null,externalShareRevision:null,products:[],locations:[],current:null,stockProduct:null,scannerControls:null,cameraTrack:null,scanning:false,torchOn:false};
+const state = {permissions:{},shareRevision:null,externalShareRevision:null,products:[],locations:[],current:null,stockProduct:null,scannerControls:null,cameraTrack:null,scanning:false,torchOn:false};
 const $ = id => document.getElementById(id);
 const url = path => OC.generateUrl('/apps/gefahrstoffkataster'+path);
 const format = n => new Intl.NumberFormat('de-DE',{maximumFractionDigits:3}).format(n);
@@ -42,24 +42,6 @@ function optionize(select,selected,allLabel){
 }
 function el(tag,cls,text){const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node}
 function button(label,action){const b=el('button','',label);b.type='button';b.addEventListener('click',action);return b}
-// Navigation is a view on the same inventory, not a second product database.
-function setView(view){
-  if(view!=='lager'&&view!=='gefahr')return;
-  state.view=view;
-  const hazard=view==='gefahr';
-  for(const [id,selected] of [['view-lager',!hazard],['view-gefahr',hazard]]){
-    const tab=$(id);tab.setAttribute('aria-pressed',String(selected));tab.classList.toggle('is-active',selected);
-  }
-  $('view-title').textContent=hazard?'Gefahrstoffe im Überblick':'Dein Bestand im Überblick';
-  $('view-description').textContent=hazard?'Im Kataster geführte Gefahrstoffe, Sicherheitsdatenblätter und Prüfstatus.':'Produkte erfassen, Sicherheitsdatenblätter prüfen und Mengen je Lagerort verwalten.';
-  $('inventory-title').textContent=hazard?'Gefahrstoffkataster':'Produkte & Bestand';
-  $('inventory-hint').textContent=hazard?'Nur ausdrücklich als Gefahrstoff gekennzeichnete Produkte werden angezeigt.':'Suche nach Produkt, Hersteller, Artikelnummer oder EAN.';
-  $('material-filter-wrap').hidden=hazard;
-  const select=$('hazard-filter');
-  const options=hazard?[['','Alle Gefahrstoffe'],['missing','Ohne SDB']]:[['','Alle Produkte'],['hazard','Gefahrstoffe'],['missing','Gefahrstoffe ohne SDB']];
-  select.replaceChildren(...options.map(([value,label])=>new Option(label,value)));
-  render();
-}
 const materialKinds={chemical:'Chemikalien',consumable:'Verbrauchsmaterial',other:'Sonstiges',unclassified:'Nicht zugeordnet'};
 function render(){
   const scope=inventoryScope();
@@ -73,7 +55,7 @@ function render(){
   categoryFilter.replaceChildren(new Option('Alle Kategorien',''),...categories.map(name=>new Option(name,name)));
   categoryFilter.value=categories.includes(selectedCategory)?selectedCategory:'';
   const q=$('search').value.trim().toLocaleLowerCase('de');const loc=$('location-filter').value;const hazard=$('hazard-filter').value;const kind=$('material-filter').value;const category=$('category-filter').value;
-  const matching=state.products.filter(p=>(!state.siteIds||state.siteIds.has(p.id))&&(state.view==='lager'||p.hazardous)&&(state.view!=='lager'||!kind||(p.material_kind||'unclassified')===kind)&&(!category||p.category===category)&&(!q||[p.name,p.manufacturer,p.article,p.ean,p.ufi].join(' ').toLocaleLowerCase('de').includes(q))&&(!loc||p.stock.some(s=>String(s.location_id)===loc&&s.packs>0))&&(!hazard||hazard==='hazard'&&p.hazardous||hazard==='missing'&&p.hazardous&&!p.sds_id&&!p.sds_url));
+  const matching=state.products.filter(p=>(!state.siteIds||state.siteIds.has(p.id))&&(!kind||(p.material_kind||'unclassified')===kind)&&(!category||p.category===category)&&(!q||[p.name,p.manufacturer,p.article,p.ean,p.ufi].join(' ').toLocaleLowerCase('de').includes(q))&&(!loc||p.stock.some(s=>String(s.location_id)===loc&&s.packs>0))&&(!hazard||hazard==='hazard'&&p.hazardous||hazard==='missing'&&p.hazardous&&!p.sds_id&&!p.sds_url||hazard==='review'&&(!p.checked_at||p.sds_review?.status==='unclear')));
   const list=$('product-list');list.replaceChildren();$('empty').hidden=matching.length>0;
   if(!matching.length)$('empty').textContent=state.products.length?'Keine Produkte für diese Filter gefunden.':'Hier ist noch kein Produkt erfasst. Starte mit dem ersten Gebinde.';
   for(const p of matching){
@@ -87,7 +69,7 @@ function render(){
     top.append(details);card.append(top);
     if(state.siteIds){
         for(const row of scope.rows.filter(r=>r.product===p.id)){
-            card.append(el('div','card-locations',[row.site,row.location,row.quantity?'Register: '+row.quantity:''].filter(Boolean).join(' · ')));
+
             siteStockView(card,row,p,state.register);
         }
     }else{
@@ -97,8 +79,8 @@ function render(){
     const actions=el('div','actions');
     if(state.permissions.manage && state.register?.sites.length){
         const assigned=[...new Set(state.register.rows.filter(r=>r.product===p.id && r.site).map(r=>r.site))];
-        if(assigned.length)details.append(el('small','muted',assigned.join(' · ')));
-        actions.append(button('Standort zuordnen',()=>assignInventoryProduct(p)));
+        if(!state.siteIds && assigned.length)details.append(el('small','muted',assigned.join(' · ')));
+        if(!state.siteIds)actions.append(button('Standort zuordnen',()=>assignInventoryProduct(p)));
     }
     if(state.permissions.stock&&!state.siteIds)actions.append(button('Bestand ändern',()=>openStock(p)));
     const mayEdit=state.permissions.editSafety||(state.permissions.editBasic&&!p.hazardous&&['consumable','other'].includes(p.material_kind));
@@ -109,7 +91,9 @@ function render(){
     if(p.sds_url){const link=el('a','', 'SDB beim Hersteller ↗');link.href=p.sds_url;link.target='_blank';link.rel='noopener noreferrer';actions.append(link)}
     if(p.pmb_url){const link=el('a','', 'Produktmerkblatt ↗');link.href=p.pmb_url;link.target='_blank';link.rel='noopener noreferrer';actions.append(link)}
     for(const photo of p.photos||[]){const link=el('a','', 'Foto herunterladen ↗');link.href=url(`/api/files/${photo.id}`);link.target='_blank';link.rel='noopener';actions.append(link)}
-    card.append(actions);list.append(card);
+    card.append(actions);
+    if(state.permissions.manage)card.append(stockHistory(p,scope.rows));
+    list.append(card);
   }
 }
 function show(id){
@@ -117,6 +101,116 @@ function show(id){
   $(id).showModal();
 }
 function close(id){$(id).close();if(id==='scan-dialog')stopScanner()}
+function editInventory(p){
+    const box=$('editor-stock');
+    box.replaceChildren();box.hidden=!p;
+    if(!p)return;
+    const site=$('inventory-site').value;
+    const register=state.register;
+    const rows=site?register.rows.filter(r=>r.site===site && r.product===p.id):[];
+    const places=site?rows.map(r=>{
+        const place=sitePlace(r,register,state.locations);
+        return place && r.stockPlace===String(place.id)?place:null;
+    }).filter(Boolean):state.locations;
+    box.append(el('legend','',site?'Bestand · '+site:'Bestand'));
+    const overview=el('div','hint');
+    function list(){
+        overview.replaceChildren(el('strong','','Gebucht · alle Standorte'));
+        const lines=bookedPlaces(p);
+        for(const line of lines)overview.append(el('div','',line));
+        if(!lines.length)overview.append(el('div','','Noch keine Buchungen'));
+    }
+    list();box.append(overview);
+    if(!state.permissions.stock)return;
+    const grid=el('div','grid');
+    const select=el('select'),count=el('input');
+    count.type='number';count.min='0';count.max='1000000';count.step='0.001';
+    count.inputMode='decimal';count.placeholder='Anzahl';
+    // The separate booking action must not block saving product metadata.
+    count.setAttribute('form','stock-editor-independent');
+    const locationLabel=el('label','','Lagerort'),amountLabel=el('label','','Gebindeanzahl');
+    locationLabel.append(select);amountLabel.append(count);grid.append(locationLabel,amountLabel);
+    select.add(new Option('Lagerort wählen …',''));
+    for(const place of places)select.add(new Option(place.name,String(place.id)));
+    const existing=places.filter(l=>p.stock.some(s=>s.location_id===l.id));
+    if(places.length===1)select.value=String(places[0].id);
+    else if(existing.length===1)select.value=String(existing[0].id);
+    const total=el('strong'),status=el('div','hint');
+    status.setAttribute('role','status');
+    const book=button('Bestand buchen',async()=>{
+        const place=places.find(l=>l.id===Number(select.value));
+        if(!place || !count.value || !count.reportValidity())return;
+        const f=$('product-form').elements;
+        if(Number(f.pack_size.value)!==Number(p.pack_size)||f.unit.value!==p.unit){
+            status.textContent='Geänderte Gebindegröße oder Einheit zuerst als Produkt speichern.';return;
+        }
+        const packs=Number(count.value);
+        const entry=p.stock.find(s=>s.location_id===place.id);
+        const before=entry?.packs??0;
+        if(!confirm([p.name,site,place.name].filter(Boolean).join(' · ')+'\nBestand von '+format(before)+' auf '+format(packs)+' Gebinde setzen?'))return;
+        book.disabled=select.disabled=count.disabled=true;
+        const save=$('save-product'),disabled=save.disabled;
+        save.disabled=true;
+        try{
+            const result=await request('/api/stock',{product_id:p.id,location_id:place.id,action:'set',packs,
+                expectedPacks:before,note:'Bestandsaufnahme im Produkteditor',...(site?{site,siteRevision:register.revision}:{})});
+            if(result.after!==packs)throw Error('Buchung nicht bestätigt.');
+            if(entry)entry.packs=result.after;
+            else p.stock.push({location_id:place.id,packs:result.after});
+            if(state.products.includes(p))render();
+            list();sync();status.textContent='Bestand gebucht.';
+        }catch(error){status.textContent=error.message+' Bitte Bestand vor erneutem Buchen prüfen.'}
+        finally{if(state.current===p && book.isConnected){save.disabled=disabled;select.disabled=count.disabled=false;preview()}}
+    });
+    function preview(){
+        const valid=!!select.value && count.value!=='' && count.validity.valid;
+        total.textContent=valid?'Gesamtmenge: '+format(Number(count.value)*p.pack_size)+' '+p.unit:'';
+        book.disabled=!valid;
+    }
+    function sync(){
+        const entry=p.stock.find(s=>s.location_id===Number(select.value));
+        count.value=entry?.packs??'';count.disabled=!select.value;
+        book.textContent=entry?'Bestand ändern':'Bestand anlegen';
+        status.textContent='';preview();
+    }
+    select.onchange=sync;count.oninput=preview;
+    count.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();book.click()}};
+    box.append(grid,total,book,status,el('small','hint','Bestand separat buchen. „Produkt speichern“ ändert nur die Produktdaten.'));
+    if(site && !places.length){
+        if(rows.length===1 && state.permissions.manage){
+            const row=rows[0];
+            const candidates=state.locations.filter(place=>{
+                const next={...row,location:place.name};
+                const draft={...register,rows:register.rows.map(r=>r===row?next:r)};
+                return sitePlace(next,draft,state.locations)?.id===place.id;
+            });
+            const bind=button('Buchungsort bestätigen',async()=>{
+                const place=candidates.find(l=>l.id===Number(select.value));
+                if(!place || !confirm(place.name+' für '+p.name+' am Standort '+site+' bestätigen? Der bisherige Eintrag „'+(row.location||'leer')+'“ wird ersetzt. Keine Mengenbuchung.'))return;
+                const draft=structuredClone(register);
+                Object.assign(draft.rows[register.rows.indexOf(row)],{location:place.name,stockPlace:String(place.id)});
+                bind.disabled=true;
+                try{
+                    const saved=await storeSiteDraft(draft);
+                    syncInventorySites(saved);render();
+                    if(state.current===p && bind.isConnected)editInventory(p);
+                }catch(error){status.textContent=error.message;bind.disabled=false}
+            });
+            for(const place of candidates)select.add(new Option(place.name,String(place.id)));
+            select.onchange=()=>{bind.disabled=!select.value};
+            bind.disabled=true;
+            box.append(bind);
+        }
+        box.append(button('Zur Standortzuordnung',()=>{
+            if(confirm('Produkteditor schließen? Ungespeicherte Eingaben gehen verloren.')){
+                close('product-dialog');$('site-launch').click();
+            }
+        }));
+    }
+    sync();
+    if(!places.length)status.textContent=site?'Lagerort auswählen und bestätigen. Bei mehrdeutiger Zuordnung zuerst unter Standorte klären.':'Zuerst einen Lagerort anlegen.';
+}
+
 function openProduct(p=null,fromSite=null){
   state.fromSite=fromSite;
   state.formRevision=(state.formRevision||0)+1;
@@ -163,6 +257,7 @@ function openProduct(p=null,fromSite=null){
     }
     links.append(el('p','hint',[row.supplier,row.pack,'Einheit und Gefahrstoffstatus prüfen. Keine Anfangsbuchung.'].filter(Boolean).join(' · ')));
   }
+  editInventory(p);
   $('save-product').hidden=!canEdit;
   show('product-dialog');
 }
@@ -565,7 +660,7 @@ $('product-form').addEventListener('submit',async event=>{
     const isNew=!state.current;
     const origin=isNew?state.fromSite:null;
     const updatedLink=!isNew && !newSds && !draft && state.current.sds_id && body.sds_url && body.sds_url!==state.current.sds_url;
-    if(origin)body.siteDraft={revision:origin.revision,index:origin.index};
+    if(origin)body.siteDraft=origin.newSite?{revision:origin.revision,site:origin.newSite}:{revision:origin.revision,index:origin.index};
     const result=await request(isNew?'/api/products':`/api/products/${state.current.id}`,body);
     close('product-dialog');
     if(origin)origin.lock(true);
@@ -739,9 +834,13 @@ $('sharing-form').addEventListener('submit',async event=>{
   }catch(err){notice(err.message,true);await loadShares().catch(()=>{})}
   finally{submit.disabled=false}
 });
-$('view-lager').addEventListener('click',()=>setView('lager'));
-$('view-gefahr').addEventListener('click',()=>setView('gefahr'));
-$('new-product').addEventListener('click',()=>openProduct());
+$('link-existing').onclick=()=>pickExisting();
+$('new-product').addEventListener('click',()=>{
+    const site=$('inventory-site').value;
+    if(!site)return openProduct();
+    openProduct(null,{row:{site,name:''},newSite:site,revision:state.register.revision,
+        lock(){},finish(){render()}});
+});
 $('retry-load').addEventListener('click',load);
 $('add-location').addEventListener('click',async()=>{const name=prompt('Neuer Lagerort (z. B. Technikraum PLB):');if(name===null)return;try{const result=await request('/api/locations',{name});await load();notice(result.existing?'Dieser Lagerort ist bereits vorhanden und kann ausgewählt werden.':'Lagerort angelegt.')}catch(err){notice(err.message,true)}});
 for(const id of ['search','location-filter','material-filter','category-filter','hazard-filter'])$(id).addEventListener(id==='search'?'input':'change',render);
@@ -857,7 +956,7 @@ $('export-xlsx').href=url('/api/export/xlsx');
 $('export-csv').href=url('/api/export/csv');
 state.archive=mountArchive();
 mountSites();
-setView('lager');
+render();
 load();
 
 
@@ -1085,7 +1184,7 @@ function syncInventorySites(data){
     select.replaceChildren(new Option('Alle Standorte',''));
     for(const site of data.sites)select.add(new Option(site,site));
     select.value=data.sites.includes(previous)?previous:'';
-    $('inventory-site-bar').hidden=!state.permissions.manage||!data.sites.length;
+    $('inventory-site-bar').hidden=!state.permissions.manage;
 }
 function inventoryScope(){
     const site=$('inventory-site').value;
@@ -1093,15 +1192,69 @@ function inventoryScope(){
     state.siteIds=ids;
     $('location-filter').parentElement.hidden=!!site;
     if(site)$('location-filter').value='';
-    const drafts=rows.filter(r=>!r.product).length;
-    $('site-summary').textContent=site?drafts+' offene Entwürfe · Nur bestätigte Zuordnungen werden angezeigt.':'';
-    $('review-site').hidden=!site;
+    const drafts=(site?rows:state.register?.rows||[]).filter(r=>!r.product).length;
+    $('view-title').textContent=site||(state.permissions.manage?'Alle Standorte':'Produkte');
+    if($('site-register').hidden)$('site-launch').textContent='Import & Zuordnung'+(drafts?' · '+drafts+' offen':'');
     $('export-xlsx').hidden=$('export-csv').hidden=!!site || !$('site-register').hidden;
-    $('new-product').hidden=!!site||!state.permissions.editBasic;
-    $('add-location').hidden=!!site||!state.permissions.manage;
+    $('new-product').hidden=!state.permissions.editBasic;
+    $('link-existing').hidden=!site||!state.permissions.manage;
+    $('add-location').hidden=!state.permissions.manage;
     $('count-locations').textContent=site?new Set(rows.map(r=>r.location).filter(Boolean)).size:state.locations.length;
     return {rows,products:ids?state.products.filter(p=>ids.has(p.id)):state.products};
 }
+function pickExisting(){
+    const site=$('inventory-site').value;
+    if(!site)return;
+    const dialog=el('dialog','site-assignment'),search=el('input'),list=el('section');
+    search.type='search';search.placeholder='Name, Hersteller oder Artikelnummer';
+    search.setAttribute('aria-label','Produkt suchen');
+    function update(){
+        list.replaceChildren();
+        const matches=state.products.filter(p=>!state.siteIds.has(p.id) &&
+            siteKey([p.name,p.manufacturer,p.article,p.ean].join(' ')).includes(siteKey(search.value)));
+        for(const p of matches){
+            list.append(button([p.name,p.manufacturer,p.pack_size+' '+p.unit,'#'+p.id].filter(Boolean).join(' · '),()=>{
+                dialog.close();assignInventoryProduct(p);
+            }));
+        }
+        if(!matches.length)list.append(el('p','hint','Keine weiteren Produkte gefunden.'));
+    }
+    search.oninput=update;update();
+    dialog.append(el('h2','',site),search,list,button('Schließen',()=>dialog.close()));
+    dialog.onclose=()=>dialog.remove();
+    $('gsk-app').append(dialog);dialog.showModal();
+}
+function stockHistory(p,rows){
+    const details=el('details','stock-history'),list=el('div');
+    details.append(el('summary','','Buchungsverlauf'),list);
+    const site=$('inventory-site').value;
+    const locations=site?rows.filter(r=>r.product===p.id).map(r=>{
+        const place=sitePlace(r,state.register,state.locations);
+        return place && String(place.id)===r.stockPlace?place.id:null;
+    }).filter(Boolean):null;
+    let offset=0,busy=false;
+    async function more(){
+        if(busy)return;
+        if(site && !locations.length){list.textContent='Zuerst den Buchungsort bestätigen.';return}
+        busy=true;
+        const previous=list.querySelector('button');previous?.remove();
+        try{
+            const result=await request('/api/sites',{action:'history',product:p.id,locations,offset});
+            for(const event of result.events){
+                const place=state.locations.find(l=>l.id===Number(event.location_id));
+                list.append(el('p','hint',[new Date(event.created_at).toLocaleString('de-DE'),place?.name||'Lagerort #'+event.location_id,
+                    format(event.before_milli/1000)+' → '+format(event.after_milli/1000)+' Gebinde',event.note].filter(Boolean).join(' · ')));
+            }
+            offset+=result.events.length;
+            if(!offset)list.textContent='Keine Buchungen vorhanden.';
+            if(result.more)list.append(button('Weitere Buchungen',more));
+        }catch(e){list.append(el('p','hint',e.message),button('Erneut versuchen',more))}
+        finally{busy=false}
+    }
+    details.ontoggle=()=>{if(details.open && !list.childNodes.length)more()};
+    return details;
+}
+
 function assignInventoryProduct(p){
     const data=structuredClone(state.register);
     const dialog=el('dialog','site-assignment');
@@ -1110,6 +1263,7 @@ function assignInventoryProduct(p){
     line.setAttribute('aria-label','Vorhandener Entwurf');
     for(const name of data.sites)site.add(new Option(name,name));
     site.value=$('inventory-site').value||data.sites[0];
+    site.hidden=!!$('inventory-site').value;
     const apply=button('Zuordnung speichern',async()=>{
         if(line.value==='')return;
         if(line.value==='new'){
@@ -1241,15 +1395,12 @@ function siteViewport(panel,preferred){
         return rect.bottom>top && rect.top<bottom;
     };
     const anchor=visible(preferred)?preferred:Array.from(panel.querySelectorAll('.site-card')).find(visible);
-    const tabs=panel.querySelector('.site-tabs');
     const search=panel.querySelector('.site-list-search');
     return {row:anchor?.dataset.row, y:anchor?.getBoundingClientRect().top,
-        offset:scroller.scrollTop, page:window.scrollY, left:tabs?.scrollLeft||0, query:search?.value||''};
+        offset:scroller.scrollTop, page:window.scrollY, query:search?.value||''};
 }
 function restoreSiteViewport(panel,position){
     const scroller=$('gsk-app');
-    const tabs=panel.querySelector('.site-tabs');
-    if(tabs)tabs.scrollLeft=position.left;
     scroller.scrollTop=position.offset;
     const target=position.row===undefined?null:panel.querySelector('[data-row="'+position.row+'"]');
     if(target && !target.hidden){
@@ -1333,12 +1484,12 @@ function sitePlace(row,register,locations){
 }
 function siteStockView(box,row,p,register,after){
     const value=excelAmount(row);
-    if(row.raw || row.supplier){
+    if(after && (row.raw || row.supplier)){
         box.append(el('p',value.review?'badge warn':'hint','Excel · '+value.text+(value.review?' · Bitte prüfen':'')));
     }
     const place=sitePlace(row,register,state.locations);
     if(!place || String(place.id)!==row.stockPlace){
-        box.append(el('p','hint',place?'Buchungsort unter Standorte bestätigen.':'Kein eindeutiger Buchungsort.'));
+        box.append(el('p','hint',place?'Buchungsort bestätigen · '+place.name:'Lagerort im Produkt prüfen'+(row.location?' · '+row.location:'')));
         return;
     }
     const entry=p.stock.find(s=>s.location_id===place.id);
@@ -1350,9 +1501,57 @@ function siteStockView(box,row,p,register,after){
     }));
 }
 
+function bookedPlaces(p){
+    return (p.stock||[]).map(s=>{
+        const place=state.locations.find(l=>l.id===s.location_id);
+        return (place?.name||'#'+s.location_id)+': '+format(s.packs)+' Gebinde × '+format(p.pack_size)+' '+p.unit+' = '+format(s.packs*p.pack_size)+' '+p.unit;
+    });
+}
+function stockCandidates(){
+    return state.products.map(p=>{
+        const lines=bookedPlaces(p);
+        return {p,lines,terms:siteTerms([p.name,p.manufacturer,p.article,p.ean,...lines].join(' '))};
+    });
+}
+function existingStockPicker(match,r,select,data){
+    const search=el('input');search.type='search';
+    search.placeholder='Produkt oder Lagerort im Kataster suchen';
+    search.setAttribute('aria-label','Vorhandenes Produkt suchen für '+r.name);
+    const results=el('div','site-match-detail');
+    function update(){
+        const manual=search.value.trim();
+        const words=siteTerms(manual||r.name);
+        results.replaceChildren();
+        const candidates=data.filter(({terms,lines})=>manual?
+            words.length && words.every(w=>terms.some(t=>t.includes(w))):
+            lines.length && words.filter(w=>w.length>=4 && terms.includes(w)).length>=Math.min(2,words.length) && words.length);
+        if(!candidates.length){
+            results.append(el('small','hint',manual?'Kein Treffer. Suchbegriff kürzen.':'Vor Neuanlage auch nach Lagerort oder Namensbestandteilen suchen.'));
+            return;
+        }
+        results.append(el('strong','','Kataster · alle Standorte ('+candidates.length+')'));
+        for(const {p,lines} of candidates.slice(0,8)){
+            const use=button([p.name,p.manufacturer,p.pack_size+' '+p.unit,'#'+p.id].filter(Boolean).join(' · '),()=>{
+                if(!confirm(p.name+' für '+r.site+' auswählen? Lagerbestände bleiben unverändert.'))return;
+                select.value=String(p.id);select.dispatchEvent(new Event('change'));
+            });
+            use.className='secondary';
+            results.append(use,el('small','hint',lines.join(' · ')||'Noch keine Buchungen'));
+        }
+        if(candidates.length>8)results.append(el('small','hint','Weitere Treffer über die Suche eingrenzen.'));
+    }
+    search.oninput=update;update();match.append(search,results);
+}
+
 function mountSites(){
-    $('inventory-site').onchange=render;
-    $('review-site').onclick=()=>$('site-launch').click();
+    const picker=$('inventory-site');
+    picker.onchange=()=>{
+        if(panel.hidden){
+            for(const id of ['search','hazard-filter','category-filter','material-filter','location-filter'])$(id).value='';
+            render();
+        }else if(!busy){selected=picker.value||null;draw()}
+        else picker.value=selected||'';
+    };
     function mapping(book){
         const pane=el('section','workspace site-mapping');
         const label=(title,input)=>{
@@ -1437,12 +1636,13 @@ function mountSites(){
     panel.id='site-register';
     panel.hidden=true;
     inventory.after(panel);
-    const launch=button('Standorte',()=>open().catch(fail));
+    const launch=button('Import & Zuordnung',()=>panel.hidden?open().catch(fail):exit());
     launch.id='site-launch';
     launch.hidden=true;
     launch.setAttribute('aria-controls',panel.id);
     launch.setAttribute('aria-pressed','false');
-    $('view-gefahr').after(launch);
+    launch.className='secondary';
+    $('inventory-site-bar').append(launch);
     let data, selected=null, dirty=false, message='', busy=false;
     let renderedSite;
     const fail=e=>{
@@ -1461,25 +1661,17 @@ function mountSites(){
         launch.classList.toggle('is-active',active);
         launch.setAttribute('aria-pressed',String(active));
         for(const id of ['export-xlsx','export-csv','manage-shares']) $(id).hidden=active;
-        if(active) for(const id of ['view-lager','view-gefahr']){
-            $(id).classList.remove('is-active');
-            $(id).setAttribute('aria-pressed','false');
-        }
+        launch.textContent=active?'Zurück zu Produkten':'Import & Zuordnung';
     }
-    function exit(e){
-        if(busy || (dirty && !confirm('Ungespeicherte Änderungen verwerfen?'))){
-            e.stopImmediatePropagation();
-            return;
-        }
-        if(!panel.hidden){
-            renderedSite=undefined;
-            dirty=false;
-            activate(false);
-            if(state.register?.sites.includes(selected))$('inventory-site').value=selected;
-            else $('inventory-site').value='';
-        }
+    function exit(){
+        if(busy || (dirty && !confirm('Ungespeicherte Änderungen verwerfen?')))return;
+        renderedSite=undefined;
+        dirty=false;
+        activate(false);
+        syncInventorySites(state.register);
+        picker.value=state.register.sites.includes(selected)?selected:'';
+        render();
     }
-    for(const id of ['view-lager','view-gefahr']) $(id).addEventListener('click',exit,true);
     window.addEventListener('beforeunload',event=>{
         if(dirty){event.preventDefault();event.returnValue=''}
     });
@@ -1488,13 +1680,15 @@ function mountSites(){
         busy=true;
         try{
             data=await request('/api/sites',{action:'read'});
-            selected=$('inventory-site').value||null;
-            dirty=false;message='';
+            selected=data.sites.includes(picker.value)?picker.value:null;
+            state.register=structuredClone(data);
+            dirty=false;message='';panel.dataset.linked='';
             activate(true);
             draw();
         }finally{busy=false}
     }
     function draw(preferred){
+        if(preferred && preferred.dataset.row!==undefined && data.rows[Number(preferred.dataset.row)]?.product)panel.dataset.linked='yes';
         const position=renderedSite===selected && panel.querySelector('.site-list')?siteViewport(panel,preferred):null;
         renderedSite=selected;
         panel.replaceChildren();
@@ -1516,7 +1710,7 @@ function mountSites(){
             finally{busy=false}
         };
         const title=el('div');
-        title.append(el('p','eyebrow','STANDORTREGISTER'),el('h1','',selected===null?'Alle Standorte':selected||'Ohne Standort'),
+        title.append(el('p','eyebrow','IMPORT & ZUORDNUNG'),el('h1','',selected===null?'Alle Standorte':selected||'Ohne Standort'),
             el('p','',message||'Produkte abgleichen, Lagerorte pflegen und Standortlisten exportieren.'));
         title.lastElementChild.dataset.siteStatus='1';
         title.lastElementChild.setAttribute('role','status');
@@ -1526,23 +1720,15 @@ function mountSites(){
         save.className='primary';
         actions.append(file,upload,save);
         header.append(title,actions);
-        const tabs=el('nav','mode-switch site-tabs');
-        tabs.setAttribute('aria-label','Standort auswählen');
-        for(const site of [null,...data.sites,...(data.rows.some(r=>!r.site)?['']:[])]){
-            const tab=button(site===null?'Alle Standorte':site||'Ohne Standort',()=>{selected=site;draw()});
-            tab.classList.toggle('is-active',selected===site);
-            tab.setAttribute('aria-pressed',String(selected===site));
-            tabs.append(tab);
-        }
-        tabs.append(button('+ Standort',()=>{
+        picker.replaceChildren(new Option('Alle Standorte',''),...data.sites.map(s=>new Option(s,s)));
+        picker.value=selected||'';
+        actions.append(button('+ Standort',()=>{
             const name=prompt('Name des neuen Standorts')?.trim();
             if(!name)return;
             if(data.sites.some(s=>siteKey(s)===siteKey(name))){message='Standort bereits vorhanden.';draw();return}
             data.sites.push(name);selected=name;dirty=true;draw();
         }));
-        panel.append(tabs,header,state.archive.area);
-        const active=tabs.querySelector('[aria-pressed=true]');
-        if(active) tabs.scrollLeft=Math.max(0,active.offsetLeft-(tabs.clientWidth-active.offsetWidth)/2);
+        panel.append(header,state.archive.area);
         if(selected && !dirty){
             const tools=el('div','site-bar');
             const link=el('a','','Excel herunterladen');
@@ -1560,15 +1746,7 @@ function mountSites(){
             panel.append(tools);
         }
         const rows=data.rows.filter(r=>selected===null || r.site===selected);
-        const metrics=el('section','metrics');
-        const linked=rows.filter(r=>r.product);
-        const byId=new Map(state.products.map(p=>[p.id,p]));
-        for(const [label,value] of [['Einträge',rows.length],['Zugeordnet',linked.length],['Entwürfe',rows.length-linked.length],['Mit SDB',linked.filter(r=>byId.get(r.product)?.sds_id||byId.get(r.product)?.sds_url).length]]){
-            const tile=el('div');
-            tile.append(el('span','',label),el('strong','',String(value)));
-            metrics.append(tile);
-        }
-        panel.append(metrics);
+        const stockIndex=stockCandidates();
         const suggestions=new Map(rows.map(r=>[r,siteSuggestions(r,state.products)]));
         const names=rows.filter(r=>!r.product && suggestions.get(r).length===1 && suggestions.get(r)[0].reason==='Name');
         if(names.length){
@@ -1631,7 +1809,13 @@ function mountSites(){
             [...new Set((product.stock||[]).filter(stock=>stock.packs>0)
                 .map(stock=>locationNames.get(stock.location_id)).filter(Boolean))]]));
         const indexes=new Map(data.rows.map((row,index)=>[row,index]));
-        for(const r of rows){
+        const includeLinked=el('input');includeLinked.type='checkbox';
+        const showLinked=el('label');showLinked.append(includeLinked,' Bestätigte Zuordnungen bearbeiten');
+        heading.append(showLinked);
+        includeLinked.checked=!!panel.dataset.linked;
+        includeLinked.onchange=()=>{panel.dataset.linked=includeLinked.checked?'yes':'';draw()};
+        const visible=rows.filter(r=>!r.product||r.conflict!==undefined||includeLinked.checked);
+        for(const r of visible){
             const card=el('div','site-card');
             card.dataset.row=String(indexes.get(r));
             const places=stockPlaces.get(r.product)||[];
@@ -1694,6 +1878,8 @@ function mountSites(){
                 draw(card);
             };
             refresh();match.append(select,detail);
+            if(!r.product)existingStockPicker(match,r,select,stockIndex);
+            else for(const line of bookedPlaces(state.products.find(p=>p.id===r.product)||{}))match.append(el('small','hint','Kataster · alle Standorte · '+line));
             if(!r.product && state.permissions.editSafety){
                 const create=button('Als Produkt anlegen',async()=>{
                     if(r.product)return;
@@ -1729,7 +1915,7 @@ function mountSites(){
                 keep.dataset.keepDraft='1';
                 fields.append(status,keep);
             }
-            for(const [key,label] of [['location','Lagerort'],['quantity','Bestand mit Einheit'],['note','Interne Notiz']]){
+            for(const [key,label] of [['location','Lagerort'],['note','Interne Notiz']]){
                 const input=el('input');input.placeholder=label;input.setAttribute('aria-label',label);
                 input.value=r[key]||'';
                 if(key==='location')input.onchange=()=>draw(card);input.maxLength=240;
@@ -1781,6 +1967,7 @@ function mountSites(){
                 const value=excelAmount(r);
                 info.append(el('p',value.review?'badge warn':'hint','Excel · '+value.text+(value.review?' · Bitte prüfen':'')));
             }
+            if(r.quantity)fields.append(el('small','hint','Gespeicherte Mengenangabe · '+r.quantity));
             const proposed={...r};
             completeExcel(proposed);
             if(proposed.quantity!==r.quantity || proposed.pack!==r.pack){
@@ -1788,7 +1975,7 @@ function mountSites(){
             }
             card.append(info,match,fields);list.append(card);
         }
-        if(!rows.length)list.append(el('p','hint',data.sites.length?'Keine Einträge an diesem Standort.':'Excel-Liste importieren oder mit „+ Standort“ beginnen.'));
+        if(!visible.length)list.append(el('p','hint',data.sites.length?'Keine offenen Zuordnungen.':'Excel-Liste importieren oder mit „+ Standort“ beginnen.'));
         search.oninput=()=>{
             const keyword=siteKey(search.value);
             for(const card of list.querySelectorAll('.site-card'))card.hidden=!card.dataset.filter.includes(keyword);

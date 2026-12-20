@@ -4,7 +4,7 @@
   <name>Gefahrstoffkataster</name>
   <summary>Gefahrstoffe und Betriebsstoffe an mehreren Standorten verwalten</summary>
   <description>Mobiles Inventar mit Lagerorten, Bestandsbuchungen, Produktfotos, Sicherheitsdatenblättern und Tabellenexport. XLSX-Listen mit frei zugeordneten Spalten importieren und Produktvorschläge prüfen.</description>
-  <version>1.2.5</version>
+  <version>1.3.0</version>
   <licence>AGPL-3.0-or-later</licence>
   <author>Lars / Projekt Freibad Landrücken</author>
   <category>tools</category>

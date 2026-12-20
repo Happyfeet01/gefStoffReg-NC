@@ -8,35 +8,35 @@ $de = str_starts_with($l->getLanguageCode(), 'de');
       <div class="brand"><span class="app-symbol" aria-hidden="true">◇</span><div><strong>Gefahrstoffkataster</strong><span>Produkte, Sicherheitsdatenblätter und Bestand</span></div></div>
       <div class="toolbar"><button id="manage-shares" type="button" class="secondary" hidden>Freigaben</button><a id="export-xlsx" class="secondary">Excel exportieren</a><a id="export-csv" class="text-link">CSV</a></div>
     </header>
-    <nav class="mode-switch" aria-label="Bereich auswählen">
-      <button id="view-lager" type="button" class="is-active" aria-pressed="true">Lager</button>
-      <button id="view-gefahr" type="button" aria-pressed="false">Gefahrstoffkataster</button>
-    </nav>
+    <div id="inventory-site-bar" class="site-bar" hidden>
+      <label>Standort<select id="inventory-site" aria-label="Standort"></select></label>
+    </div>
     <main>
       <section class="hero">
-        <div><p class="eyebrow">INVENTAR</p><h1 id="view-title">Dein Bestand im Überblick</h1><p id="view-description">Produkte erfassen, Sicherheitsdatenblätter prüfen und Mengen je Lagerort verwalten.</p></div>
-        <button id="new-product" type="button" class="primary">+ Produkt erfassen</button>
+        <h1 id="view-title">Alle Standorte</h1>
+        <div class="site-bar">
+          <button type="button" id="link-existing" class="secondary" hidden>Produkt zuordnen</button>
+          <button id="new-product" type="button" class="primary">+ Neues Produkt</button>
+        </div>
       </section>
       <div id="load-error" role="alert" hidden><p id="load-error-text"></p><button id="retry-load" type="button">Erneut laden</button></div>
-      <div id="inventory-site-bar" class="site-bar" hidden>
-        <label>Standort <select id="inventory-site"></select></label>
-        <span class="hint" id="site-summary"></span>
-        <button type="button" class="secondary" id="review-site" hidden>Zuordnungen prüfen</button>
-      </div>
       <section class="metrics" aria-label="Bestandsübersicht">
         <div><span>Produkte</span><strong id="count-products">–</strong></div>
         <div><span>Gefahrstoffe</span><strong id="count-hazards">–</strong></div>
         <div><span>Ohne SDB</span><strong id="count-missing">–</strong></div>
         <div><span>Lagerorte</span><strong id="count-locations">–</strong></div>
       </section>
-      <section class="workspace" aria-labelledby="inventory-title">
-        <div class="section-head"><div><h2 id="inventory-title">Produkte &amp; Bestand</h2><p id="inventory-hint" class="hint">Suche nach Produkt, Hersteller, Artikelnummer oder EAN.</p></div><button id="add-location" type="button" class="secondary">Lagerort hinzufügen</button></div>
+      <section class="workspace" aria-label="Produkte und Bestand">
         <div class="filters">
           <label class="search">Produkt suchen<input id="search" type="search" placeholder="Name, Hersteller, Artikelnummer …"></label>
-          <label>Lagerort<select id="location-filter"><option value="">Alle Lagerorte</option></select></label>
-          <label id="material-filter-wrap">Materialart<select id="material-filter"><option value="">Alle Materialarten</option><option value="chemical">Chemikalien</option><option value="consumable">Verbrauchsmaterial</option><option value="other">Sonstiges</option><option value="unclassified">Noch nicht zugeordnet</option></select></label>
-          <label>Kategorie<select id="category-filter"><option value="">Alle Kategorien</option></select></label>
-          <label>Ansicht<select id="hazard-filter"><option value="">Alle Produkte</option><option value="hazard">Gefahrstoffe</option><option value="missing">Gefahrstoffe ohne SDB</option></select></label>
+          <label>Ansicht<select id="hazard-filter"><option value="">Alle Produkte</option><option value="hazard">Gefahrstoffe</option><option value="missing">Gefahrstoffe ohne SDB</option><option value="review">Offene Prüfungen</option></select></label>
+          <details class="more-filters">
+            <summary>Weitere Filter &amp; Lagerorte</summary>
+            <label>Lagerort<select id="location-filter"><option value="">Alle Lagerorte</option></select></label>
+            <label id="material-filter-wrap">Materialart<select id="material-filter"><option value="">Alle Materialarten</option><option value="chemical">Chemikalien</option><option value="consumable">Verbrauchsmaterial</option><option value="other">Sonstiges</option><option value="unclassified">Noch nicht zugeordnet</option></select></label>
+            <label>Kategorie<select id="category-filter"><option value="">Alle Kategorien</option></select></label>
+            <button id="add-location" type="button" class="secondary">Lagerort hinzufügen</button>
+          </details>
         </div>
         <div id="product-list" class="product-list"></div><p id="empty" class="empty">Bestand wird geladen …</p>
       </section>
@@ -74,6 +74,7 @@ $de = str_starts_with($l->getLanguageCode(), 'de');
               <label>Gebindegröße<input name="pack_size" type="number" min="0.001" max="1000000" step="any" required></label>
               <label>Einheit<select name="unit" required><option value="l">Liter (l)</option><option value="kg">Kilogramm (kg)</option><option value="ml">Milliliter (ml)</option><option value="g">Gramm (g)</option><option value="Stück">Stück</option></select></label>
             </div>
+            <fieldset id="editor-stock" hidden></fieldset>
             <fieldset id="initial-stock"><legend>Anfangsbestand</legend><div class="grid"><label>Lagerort<select id="initial-location" required></select></label><label>Gebindeanzahl<input id="initial-packs" type="number" min="0" step="0.001" value="0" required></label></div></fieldset>
           </section>
 

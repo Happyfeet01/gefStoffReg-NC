@@ -15,6 +15,7 @@ const html=`<!doctype html><meta charset="utf-8"><style>${css}
 <script>
 const $=id=>document.getElementById(id);
 window.onerror=msg=>$('result').textContent=msg;
+const format=n=>String(n);
 const render=()=>{},notice=msg=>$('result').textContent=msg;
 window.confirm=()=>true;
 ${app.slice(app.indexOf('function el('),app.indexOf('// Navigation is a view'))}

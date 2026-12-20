@@ -117,6 +117,116 @@ function show(id){
   $(id).showModal();
 }
 function close(id){$(id).close();if(id==='scan-dialog')stopScanner()}
+function editInventory(p){
+    const box=$('editor-stock');
+    box.replaceChildren();box.hidden=!p;
+    if(!p)return;
+    const site=$('inventory-site').value;
+    const register=state.register;
+    const rows=site?register.rows.filter(r=>r.site===site && r.product===p.id):[];
+    const places=site?rows.map(r=>{
+        const place=sitePlace(r,register,state.locations);
+        return place && r.stockPlace===String(place.id)?place:null;
+    }).filter(Boolean):state.locations;
+    box.append(el('legend','',site?'Bestand · '+site:'Bestand'));
+    const overview=el('div','hint');
+    function list(){
+        overview.replaceChildren(el('strong','','Gebucht · alle Standorte'));
+        const lines=bookedPlaces(p);
+        for(const line of lines)overview.append(el('div','',line));
+        if(!lines.length)overview.append(el('div','','Noch keine Buchungen'));
+    }
+    list();box.append(overview);
+    if(!state.permissions.stock)return;
+    const grid=el('div','grid');
+    const select=el('select'),count=el('input');
+    count.type='number';count.min='0';count.max='1000000';count.step='0.001';
+    count.inputMode='decimal';count.placeholder='Anzahl';
+    // The separate booking action must not block saving product metadata.
+    count.setAttribute('form','stock-editor-independent');
+    const locationLabel=el('label','','Lagerort'),amountLabel=el('label','','Gebindeanzahl');
+    locationLabel.append(select);amountLabel.append(count);grid.append(locationLabel,amountLabel);
+    select.add(new Option('Lagerort wählen …',''));
+    for(const place of places)select.add(new Option(place.name,String(place.id)));
+    const existing=places.filter(l=>p.stock.some(s=>s.location_id===l.id));
+    if(places.length===1)select.value=String(places[0].id);
+    else if(existing.length===1)select.value=String(existing[0].id);
+    const total=el('strong'),status=el('div','hint');
+    status.setAttribute('role','status');
+    const book=button('Bestand buchen',async()=>{
+        const place=places.find(l=>l.id===Number(select.value));
+        if(!place || !count.value || !count.reportValidity())return;
+        const f=$('product-form').elements;
+        if(Number(f.pack_size.value)!==Number(p.pack_size)||f.unit.value!==p.unit){
+            status.textContent='Geänderte Gebindegröße oder Einheit zuerst als Produkt speichern.';return;
+        }
+        const packs=Number(count.value);
+        const entry=p.stock.find(s=>s.location_id===place.id);
+        const before=entry?.packs??0;
+        if(!confirm([p.name,site,place.name].filter(Boolean).join(' · ')+'\nBestand von '+format(before)+' auf '+format(packs)+' Gebinde setzen?'))return;
+        book.disabled=select.disabled=count.disabled=true;
+        const save=$('save-product'),disabled=save.disabled;
+        save.disabled=true;
+        try{
+            const result=await request('/api/stock',{product_id:p.id,location_id:place.id,action:'set',packs,
+                expectedPacks:before,note:'Bestandsaufnahme im Produkteditor',...(site?{site,siteRevision:register.revision}:{})});
+            if(result.after!==packs)throw Error('Buchung nicht bestätigt.');
+            if(entry)entry.packs=result.after;
+            else p.stock.push({location_id:place.id,packs:result.after});
+            if(state.products.includes(p))render();
+            list();sync();status.textContent='Bestand gebucht.';
+        }catch(error){status.textContent=error.message+' Bitte Bestand vor erneutem Buchen prüfen.'}
+        finally{if(state.current===p && book.isConnected){save.disabled=disabled;select.disabled=count.disabled=false;preview()}}
+    });
+    function preview(){
+        const valid=!!select.value && count.value!=='' && count.validity.valid;
+        total.textContent=valid?'Gesamtmenge: '+format(Number(count.value)*p.pack_size)+' '+p.unit:'';
+        book.disabled=!valid;
+    }
+    function sync(){
+        const entry=p.stock.find(s=>s.location_id===Number(select.value));
+        count.value=entry?.packs??'';count.disabled=!select.value;
+        book.textContent=entry?'Bestand ändern':'Bestand anlegen';
+        status.textContent='';preview();
+    }
+    select.onchange=sync;count.oninput=preview;
+    count.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();book.click()}};
+    box.append(grid,total,book,status,el('small','hint','Bestand separat buchen. „Produkt speichern“ ändert nur die Produktdaten.'));
+    if(site && !places.length){
+        if(rows.length===1 && state.permissions.manage){
+            const row=rows[0];
+            const candidates=state.locations.filter(place=>{
+                const next={...row,location:place.name};
+                const draft={...register,rows:register.rows.map(r=>r===row?next:r)};
+                return sitePlace(next,draft,state.locations)?.id===place.id;
+            });
+            const bind=button('Buchungsort bestätigen',async()=>{
+                const place=candidates.find(l=>l.id===Number(select.value));
+                if(!place || !confirm(place.name+' für '+p.name+' am Standort '+site+' bestätigen? Der bisherige Eintrag „'+(row.location||'leer')+'“ wird ersetzt. Keine Mengenbuchung.'))return;
+                const draft=structuredClone(register);
+                Object.assign(draft.rows[register.rows.indexOf(row)],{location:place.name,stockPlace:String(place.id)});
+                bind.disabled=true;
+                try{
+                    const saved=await storeSiteDraft(draft);
+                    syncInventorySites(saved);render();
+                    if(state.current===p && bind.isConnected)editInventory(p);
+                }catch(error){status.textContent=error.message;bind.disabled=false}
+            });
+            for(const place of candidates)select.add(new Option(place.name,String(place.id)));
+            select.onchange=()=>{bind.disabled=!select.value};
+            bind.disabled=true;
+            box.append(bind);
+        }
+        box.append(button('Zur Standortzuordnung',()=>{
+            if(confirm('Produkteditor schließen? Ungespeicherte Eingaben gehen verloren.')){
+                close('product-dialog');$('site-launch').click();
+            }
+        }));
+    }
+    sync();
+    if(!places.length)status.textContent=site?'Lagerort auswählen und bestätigen. Bei mehrdeutiger Zuordnung zuerst unter Standorte klären.':'Zuerst einen Lagerort anlegen.';
+}
+
 function openProduct(p=null,fromSite=null){
   state.fromSite=fromSite;
   state.formRevision=(state.formRevision||0)+1;
@@ -163,6 +273,7 @@ function openProduct(p=null,fromSite=null){
     }
     links.append(el('p','hint',[row.supplier,row.pack,'Einheit und Gefahrstoffstatus prüfen. Keine Anfangsbuchung.'].filter(Boolean).join(' · ')));
   }
+  editInventory(p);
   $('save-product').hidden=!canEdit;
   show('product-dialog');
 }
@@ -1350,6 +1461,48 @@ function siteStockView(box,row,p,register,after){
     }));
 }
 
+function bookedPlaces(p){
+    return (p.stock||[]).map(s=>{
+        const place=state.locations.find(l=>l.id===s.location_id);
+        return (place?.name||'#'+s.location_id)+': '+format(s.packs)+' Gebinde × '+format(p.pack_size)+' '+p.unit+' = '+format(s.packs*p.pack_size)+' '+p.unit;
+    });
+}
+function stockCandidates(){
+    return state.products.map(p=>{
+        const lines=bookedPlaces(p);
+        return {p,lines,terms:siteTerms([p.name,p.manufacturer,p.article,p.ean,...lines].join(' '))};
+    });
+}
+function existingStockPicker(match,r,select,data){
+    const search=el('input');search.type='search';
+    search.placeholder='Produkt oder Lagerort im Kataster suchen';
+    search.setAttribute('aria-label','Vorhandenes Produkt suchen für '+r.name);
+    const results=el('div','site-match-detail');
+    function update(){
+        const manual=search.value.trim();
+        const words=siteTerms(manual||r.name);
+        results.replaceChildren();
+        const candidates=data.filter(({terms,lines})=>manual?
+            words.length && words.every(w=>terms.some(t=>t.includes(w))):
+            lines.length && words.filter(w=>w.length>=4 && terms.includes(w)).length>=Math.min(2,words.length) && words.length);
+        if(!candidates.length){
+            results.append(el('small','hint',manual?'Kein Treffer. Suchbegriff kürzen.':'Vor Neuanlage auch nach Lagerort oder Namensbestandteilen suchen.'));
+            return;
+        }
+        results.append(el('strong','','Kataster · alle Standorte ('+candidates.length+')'));
+        for(const {p,lines} of candidates.slice(0,8)){
+            const use=button([p.name,p.manufacturer,p.pack_size+' '+p.unit,'#'+p.id].filter(Boolean).join(' · '),()=>{
+                if(!confirm(p.name+' für '+r.site+' auswählen? Lagerbestände bleiben unverändert.'))return;
+                select.value=String(p.id);select.dispatchEvent(new Event('change'));
+            });
+            use.className='secondary';
+            results.append(use,el('small','hint',lines.join(' · ')||'Noch keine Buchungen'));
+        }
+        if(candidates.length>8)results.append(el('small','hint','Weitere Treffer über die Suche eingrenzen.'));
+    }
+    search.oninput=update;update();match.append(search,results);
+}
+
 function mountSites(){
     $('inventory-site').onchange=render;
     $('review-site').onclick=()=>$('site-launch').click();
@@ -1569,6 +1722,7 @@ function mountSites(){
             metrics.append(tile);
         }
         panel.append(metrics);
+        const stockIndex=stockCandidates();
         const suggestions=new Map(rows.map(r=>[r,siteSuggestions(r,state.products)]));
         const names=rows.filter(r=>!r.product && suggestions.get(r).length===1 && suggestions.get(r)[0].reason==='Name');
         if(names.length){
@@ -1694,6 +1848,8 @@ function mountSites(){
                 draw(card);
             };
             refresh();match.append(select,detail);
+            if(!r.product)existingStockPicker(match,r,select,stockIndex);
+            else for(const line of bookedPlaces(state.products.find(p=>p.id===r.product)||{}))match.append(el('small','hint','Kataster · alle Standorte · '+line));
             if(!r.product && state.permissions.editSafety){
                 const create=button('Als Produkt anlegen',async()=>{
                     if(r.product)return;

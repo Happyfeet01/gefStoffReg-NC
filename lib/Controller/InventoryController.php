@@ -723,6 +723,10 @@ class InventoryController extends Controller {
                 ->andWhere($qb->expr()->eq('location_id', $qb->createNamedParameter($lid)))
                 ->executeQuery()->fetchAssociative();
             $before = $record ? (int)$record['milli'] : 0;
+            if (array_key_exists('expectedPacks', $input) && (!is_numeric($input['expectedPacks'])
+                || (int)round((float)$input['expectedPacks'] * 1000) !== $before)) {
+                throw new \InvalidArgumentException('Bestand wurde geändert. Bitte neu laden.');
+            }
             if (array_key_exists('site', $input)) {
                 if (!$this->access->canManage()) throw new \InvalidArgumentException('Standortzugriff fehlt.');
                 SiteRegister::checkBooking((new SiteRegister($this->db))->read(), $input,

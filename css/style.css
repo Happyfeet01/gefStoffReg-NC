@@ -335,3 +335,8 @@
 #gsk-app .site-stock-places {display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
 #gsk-app .site-stock-places small {flex-basis:100%}
 #gsk-app .site-stock-places button {max-width:100%;white-space:normal;overflow-wrap:anywhere;height:auto}
+
+#gsk-app #editor-stock:not([hidden]) {display:grid;gap:12px;overflow-wrap:anywhere}
+#gsk-app #editor-stock .grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))}
+#gsk-app #editor-stock label {min-width:0}
+#gsk-app .site-match-detail button.secondary {white-space:normal;height:auto;overflow-wrap:anywhere;max-width:100%}

@@ -74,6 +74,7 @@ $de = str_starts_with($l->getLanguageCode(), 'de');
               <label>Gebindegröße<input name="pack_size" type="number" min="0.001" max="1000000" step="any" required></label>
               <label>Einheit<select name="unit" required><option value="l">Liter (l)</option><option value="kg">Kilogramm (kg)</option><option value="ml">Milliliter (ml)</option><option value="g">Gramm (g)</option><option value="Stück">Stück</option></select></label>
             </div>
+            <fieldset id="editor-stock" hidden></fieldset>
             <fieldset id="initial-stock"><legend>Anfangsbestand</legend><div class="grid"><label>Lagerort<select id="initial-location" required></select></label><label>Gebindeanzahl<input id="initial-packs" type="number" min="0" step="0.001" value="0" required></label></div></fieldset>
           </section>
 

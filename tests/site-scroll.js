@@ -7,8 +7,8 @@ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'gsk-scroll-'));
 const file=path.join(dir,'index.html');
 const html=`<!doctype html><meta charset="utf-8"><style>${css}
 #gsk-app{width:390px;height:670px}</style>
-<div id="gsk-app"><div class="inventory-shell"><button id="view-lager"></button>
-<button id="view-gefahr"></button><select id="inventory-site"></select>
+<div id="gsk-app"><div class="inventory-shell">
+<select id="inventory-site"></select>
 <div id="inventory-site-bar"></div><button id="review-site"></button>
 <div id="export-xlsx"></div><div id="export-csv"></div><div id="manage-shares"></div>
 <main></main></div></div><output id="result">pending</output>
@@ -18,7 +18,7 @@ window.onerror=msg=>$('result').textContent=msg;
 const format=n=>String(n);
 const render=()=>{},notice=msg=>$('result').textContent=msg;
 window.confirm=()=>true;
-${app.slice(app.indexOf('function el('),app.indexOf('// Navigation is a view'))}
+${app.slice(app.indexOf('function el('),app.indexOf('const materialKinds='))}
 ${app.slice(app.indexOf('function siteKey'))}
 let writes=0,offline=false;
 const state={permissions:{manage:true,editSafety:true},archive:{area:el('div'),changes(){}},locations:[{id:1,name:'Technik'},{id:2,name:'Lager'},{id:3,name:'Garage'}],products:[{stock:[{location_id:1,packs:2},{location_id:2,packs:1},{location_id:3,packs:0}],id:7,name:'Sample',unit:'kg',pack_size:3}]};

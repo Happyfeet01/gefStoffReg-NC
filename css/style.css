@@ -340,3 +340,41 @@
 #gsk-app #editor-stock .grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))}
 #gsk-app #editor-stock label {min-width:0}
 #gsk-app .site-match-detail button.secondary {white-space:normal;height:auto;overflow-wrap:anywhere;max-width:100%}
+
+#gsk-app #inventory-site-bar {padding:16px 32px;border-bottom:1px solid var(--gsk-border);background:var(--gsk-soft);align-items:end}
+#gsk-app #inventory-site-bar label {flex:1 1 240px;min-width:0;max-width:440px}
+#gsk-app #inventory-site-bar select {width:100%;font-weight:600}
+#gsk-app .stock-history {margin-top:12px;border-top:1px solid var(--gsk-border);padding-top:10px}
+#gsk-app .stock-history summary {cursor:pointer;font-weight:600;color:var(--gsk-primary)}
+#gsk-app .stock-history p {overflow-wrap:anywhere;margin:8px 0}
+#gsk-app .site-assignment button {white-space:normal;height:auto;max-width:100%;overflow-wrap:anywhere}
+@media (max-width:720px) {
+  #gsk-app #inventory-site-bar {padding:12px 16px;gap:8px}
+  #gsk-app #inventory-site-bar label {flex-basis:100%}
+  #gsk-app #inventory-site-bar button,#gsk-app .hero .site-bar button {flex:1 1 auto;white-space:normal;height:auto}
+}
+#gsk-app .inventory-shell .filters {padding:16px;grid-template-columns:1.4fr 1fr;align-items:end}
+#gsk-app .filters .more-filters {grid-column:1/-1}
+#gsk-app .more-filters summary {cursor:pointer;color:var(--gsk-primary);font-weight:600}
+#gsk-app .more-filters :is(label,button) {margin-top:12px}
+#gsk-app .hero .site-bar {flex-wrap:wrap}
+@media (max-width:720px) {
+  #gsk-app .topbar {padding:10px 14px;gap:8px}
+  #gsk-app .brand .app-symbol {display:none}
+  #gsk-app .inventory-shell > main {padding-top:12px}
+  #gsk-app .inventory-shell .hero {gap:0;padding-bottom:10px}
+  #gsk-app .inventory-shell .hero h1 {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  #gsk-app .inventory-shell .hero .site-bar {gap:6px}
+  #gsk-app .inventory-shell .hero .site-bar button {padding:7px 10px}
+  #gsk-app .metrics {margin-bottom:12px}
+  #gsk-app .metrics>div {padding:7px 10px;display:flex;align-items:center;justify-content:space-between}
+  #gsk-app .metrics strong {font-size:18px;margin:0}
+  #gsk-app .inventory-shell .filters {padding:12px;gap:10px;grid-template-columns:1fr}
+}
+#gsk-app .card>.stock-history,#gsk-app .card>.hint,#gsk-app .card>button {grid-column:1/-1;overflow-wrap:anywhere}
+#gsk-app .card>button {justify-self:start;white-space:normal;height:auto;max-width:100%}
+@media (max-width:720px) {
+  #gsk-app .product-list .card {grid-template-columns:minmax(0,1fr);gap:8px}
+  #gsk-app .card-stock {text-align:left;overflow-wrap:anywhere}
+  #gsk-app .actions :is(button,a) {white-space:normal;overflow-wrap:anywhere}
+}

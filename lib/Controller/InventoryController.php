@@ -649,6 +649,16 @@ class InventoryController extends Controller {
                 $store = new SiteRegister($this->db);
                 $register = $store->read();
                 $index = $draft['index'] ?? null;
+                if (isset($draft['site'])) {
+                    if (!in_array($draft['site'], $register['sites'], true) || count($register['rows']) >= 3000) {
+                        return $this->fail('Standort ungültig oder Register voll.');
+                    }
+                    $index = count($register['rows']);
+                    $register['rows'][] = ['name'=>$data['name'], 'site'=>$draft['site'], 'product'=>0,
+                        'maker'=>$data['manufacturer'] ?? '', 'pack'=>$data['pack_size'].' '.$data['unit'],
+                        'article'=>$data['article'] ?? '', 'ean'=>$data['ean'] ?? '', 'ufi'=>$data['ufi'] ?? '',
+                        'location'=>'','stockPlace'=>'','note'=>'','quantity'=>'','raw'=>'','purpose'=>'','supplier'=>'','sourceLocation'=>''];
+                }
                 if (!is_int($index) || !isset($register['rows'][$index])
                     || ($draft['revision'] ?? null) !== $register['revision']
                     || $register['rows'][$index]['product'] !== 0) {
@@ -995,6 +1005,29 @@ class InventoryController extends Controller {
             $data = $store->read();
             $action = $input['action'] ?? 'read';
             $result = [];
+            if ($action === 'history') {
+                $pid = $input['product'] ?? null;
+                $offset = $input['offset'] ?? 0;
+                $places = $input['locations'] ?? null;
+                if (!is_int($pid) || $pid < 1 || !is_int($offset) || $offset < 0
+                    || ($places !== null && (!is_array($places) || !$places || count($places) > 3000))) {
+                    return $this->fail('Ungültige Verlaufsabfrage.');
+                }
+                $q = $this->db->getQueryBuilder();
+                $q->select('location_id','created_at','before_milli','after_milli','note')->from('gsk_event')
+                    ->where($q->expr()->eq('product_id', $q->createNamedParameter($pid)));
+                if ($places !== null) {
+                    $ids = [];
+                    foreach (array_values($places) as $place) {
+                        if (!is_int($place) || $place < 1) return $this->fail('Lagerort ungültig.');
+                        $ids[] = $q->createNamedParameter($place);
+                    }
+                    $q->andWhere($q->expr()->in('location_id', $ids));
+                }
+                $events = $q->orderBy('id','DESC')->setFirstResult($offset)->setMaxResults(26)
+                    ->executeQuery()->fetchAllAssociative();
+                return new DataResponse(['events'=>array_slice($events,0,25),'more'=>count($events)>25]);
+            }
             if ($action !== 'read') {
                 $rev = $data['revision'];
                 if (($input['revision'] ?? null) !== $rev) return $this->fail('Stand geändert. Bitte neu laden.',409);

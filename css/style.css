@@ -331,3 +331,7 @@
 #gsk-app .archive-settings {padding:12px 16px;margin-bottom:18px;border:1px solid var(--gsk-border);border-radius:var(--gsk-radius);overflow-wrap:anywhere}
 #gsk-app .archive-settings summary {cursor:pointer;font-weight:600}
 #gsk-app .archive-settings :is(p,button,li) {margin:8px 8px 0 0}
+
+#gsk-app .site-stock-places {display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+#gsk-app .site-stock-places small {flex-basis:100%}
+#gsk-app .site-stock-places button {max-width:100%;white-space:normal;overflow-wrap:anywhere;height:auto}
